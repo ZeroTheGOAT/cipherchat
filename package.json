@@ -1,0 +1,28 @@
+{
+  "name": "relayview",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Relay View — encrypted browser chat with per-message relay status visibility (final-year project)",
+  "type": "module",
+  "workspaces": [
+    "shared",
+    "server",
+    "client"
+  ],
+  "scripts": {
+    "dev": "concurrently -n server,client -c blue,green \"node --watch --import tsx server/src/index.ts\" \"vite client\"",
+    "dev:server": "node --watch --import tsx server/src/index.ts",
+    "dev:client": "vite client",
+    "test": "npm run test -w @relayview/shared && npm run test -w @relayview/server",
+    "test:e2e": "npm run test:e2e -w @relayview/client",
+    "build": "npm run build -w @relayview/client",
+    "typecheck": "npm run typecheck -w @relayview/shared && npm run typecheck -w @relayview/server && npm run typecheck -w @relayview/client"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.5",
+    "typescript": "5.9.3"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

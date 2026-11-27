@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.pg-data/
+*.log
+.env
+.env.local
+playwright-report/
+test-results/
+
+.pg-boot-test/
