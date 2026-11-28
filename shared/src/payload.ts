@@ -4,14 +4,22 @@
  * string that is not a versioned CipherChat JSON payload decodes as plain text.
  */
 
-export interface TextPayload {
+import { isUuid } from './util.ts';
+
+export const PHOTO_VIEW_SECONDS = [5, 10, 30] as const;
+export type ViewOnce = true | (typeof PHOTO_VIEW_SECONDS)[number];
+
+interface PayloadHeader {
   __cc: 1;
+  replyToId?: string;
+}
+
+export interface TextPayload extends PayloadHeader {
   kind: 'text';
   text: string;
 }
 
-export interface MediaPayload {
-  __cc: 1;
+export interface MediaPayload extends PayloadHeader {
   kind: 'media';
   mediaId: string;
   fileName: string;
@@ -24,14 +32,15 @@ export interface MediaPayload {
   /** base64 SHA-256 digest of the encrypted ciphertext blob */
   sha256B64: string;
   caption?: string;
+  viewOnce?: ViewOnce;
 }
 
 export type MessagePayload = TextPayload | MediaPayload;
 
 export type MediaCategory = 'image' | 'video' | 'audio' | 'file';
 
-export function encodeTextPayload(text: string): string {
-  const payload: TextPayload = { __cc: 1, kind: 'text', text };
+export function encodeTextPayload(text: string, replyToId?: string): string {
+  const payload: TextPayload = { __cc: 1, kind: 'text', text, replyToId };
   return JSON.stringify(payload);
 }
 
@@ -45,8 +54,9 @@ export function decodeMessagePayload(raw: string): MessagePayload {
     try {
       const parsed = JSON.parse(raw) as Record<string, unknown>;
       if (parsed && parsed['__cc'] === 1) {
+        const reply = isUuid(parsed['replyToId']) ? { replyToId: parsed['replyToId'] } : {};
         if (parsed['kind'] === 'text' && typeof parsed['text'] === 'string') {
-          return { __cc: 1, kind: 'text', text: parsed['text'] };
+          return { __cc: 1, kind: 'text', text: parsed['text'], ...reply };
         }
         if (
           parsed['kind'] === 'media' &&
@@ -58,6 +68,10 @@ export function decodeMessagePayload(raw: string): MessagePayload {
           typeof parsed['ivB64'] === 'string' &&
           typeof parsed['sha256B64'] === 'string'
         ) {
+          const category = mediaCategory(parsed['mimeType']);
+          const viewOnce = category === 'image'
+            ? PHOTO_VIEW_SECONDS.find((seconds) => seconds === parsed['viewOnce'])
+            : category === 'video' && parsed['viewOnce'] === true ? true : undefined;
           return {
             __cc: 1,
             kind: 'media',
@@ -69,6 +83,8 @@ export function decodeMessagePayload(raw: string): MessagePayload {
             ivB64: parsed['ivB64'],
             sha256B64: parsed['sha256B64'],
             caption: typeof parsed['caption'] === 'string' ? parsed['caption'] : undefined,
+            ...reply,
+            ...(viewOnce ? { viewOnce } : {}),
           };
         }
       }
@@ -90,6 +106,7 @@ export function mediaCategory(mimeType: string): MediaCategory {
 export function previewTextForPayload(payload: MessagePayload): string {
   if (payload.kind === 'text') return payload.text;
   const cat = mediaCategory(payload.mimeType);
+  if (payload.viewOnce) return cat === 'image' ? 'View-once photo' : 'View-once video';
   const label =
     cat === 'image' ? 'Photo' : cat === 'video' ? 'Video' : cat === 'audio' ? 'Audio' : payload.fileName;
   return payload.caption ? `${label}: ${payload.caption}` : label;

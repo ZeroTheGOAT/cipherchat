@@ -849,13 +849,18 @@ describe('realtime presence, typing, read receipts, WebRTC signaling & LAN info'
       expect(typingEvt.typing).toBe(true);
       expect(typingEvt.userId).toBe(alice.userId);
 
-      const readP = new Promise<{ chatId: string; messageIds: string[] }>((resolve) => {
+      const sent = await sendEncrypted(alice, bob, chatId, 'Read receipt test');
+      const mid = sent.envelope.messageId;
+      const ack = await api('/api/messages/ack', { cookie: bob.cookie, body: { messageId: mid } });
+      expect(ack.status).toBe(200);
+      const readP = new Promise<{ chatId: string; messageIds: string[]; readAt: string }>((resolve) => {
         aliceSocket.on('chat:read', resolve);
       });
-      const mid = newUuid();
       bobSocket.emit('chat:read', { chatId, messageIds: [mid] });
       const readEvt = await readP;
       expect(readEvt.messageIds).toEqual([mid]);
+      const receipts = await api(`/api/chats/${chatId}/read-receipts`, { cookie: alice.cookie });
+      expect(receipts.json?.['receipts']).toEqual([{ messageId: mid, readAt: readEvt.readAt }]);
 
       const offerP = new Promise<{ callId: string; fromUserId: string; kind: string }>((resolve) => {
         bobSocket.on('call:offer', resolve);

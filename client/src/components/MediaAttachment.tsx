@@ -7,13 +7,20 @@ import { Text } from '@astryxdesign/core/Text';
 import { formatFileSize, mediaCategory, type MediaPayload } from '@relayview/shared/payload';
 import { loadDecryptedMediaUrl } from '../lib/media-cache.ts';
 import { DownloadIcon, FileIcon } from './Icons.tsx';
+import { ViewOnceAttachment } from './ViewOnceAttachment.tsx';
 
 /**
  * Downloads an opaque ciphertext blob from the server, verifies SHA-256 and
  * decrypts it in-browser with the per-file AES-GCM-256 key, then renders
  * images, videos, audio, or downloadable files inline.
  */
-export function MediaAttachment({ payload }: { payload: MediaPayload }) {
+export function MediaAttachment({ payload, isOutgoing }: { payload: MediaPayload; isOutgoing: boolean }) {
+  return payload.viewOnce
+    ? <ViewOnceAttachment key={payload.mediaId} payload={payload} isOutgoing={isOutgoing} />
+    : <RegularMediaAttachment payload={payload} />;
+}
+
+function RegularMediaAttachment({ payload }: { payload: MediaPayload }) {
   const [url, setUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);

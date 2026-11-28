@@ -56,11 +56,11 @@ export async function createRelayServer(config: ServerConfig): Promise<RunningSe
   app.use(express.json({ limit: '256kb' }));
   app.use(sessionMiddleware(db.pool));
 
-  app.use(accountRoutes(db.pool, config));
+  const httpServer = createServer(app);
+  const { io, publishPresence } = setupRealtime(httpServer, db.pool, config);
+  app.use(accountRoutes(db.pool, config, publishPresence));
   app.use(inviteRoutes(db.pool, config));
   app.use(chatRoutes(db.pool, config));
-  const httpServer = createServer(app);
-  const io = setupRealtime(httpServer, db.pool, config);
   app.use(messageRoutes(db.pool, config, io));
   app.use(mediaRoutes(db.pool, config));
   app.use(groupRoutes(db.pool, config, io));

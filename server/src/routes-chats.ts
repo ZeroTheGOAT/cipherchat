@@ -9,7 +9,7 @@ import type pg from 'pg';
 import { requireAuth, type AuthedRequest } from './auth.ts';
 import { rateLimit } from './security.ts';
 import { inTransaction } from './db.ts';
-import { newUuid } from '@relayview/shared/util';
+import { isUuid, newUuid } from '@relayview/shared/util';
 import type { ServerConfig } from './config.ts';
 import type { ChatSummary, PublicKeyBundle } from '@relayview/shared/types';
 
@@ -73,6 +73,22 @@ export function chatRoutes(pool: pg.Pool, config: ServerConfig): Router {
       return;
     }
     res.json({ keyBundle: rows[0].bundle, updatedAt: rows[0].updated_at.toISOString() });
+  });
+
+  r.get('/api/chats/:id/read-receipts', requireAuth, async (req: AuthedRequest, res: Response) => {
+    const chatId = req.params['id'];
+    const userId = req.user!.id;
+    if (!isUuid(chatId) || !(await getChatIfParticipant(pool, chatId, userId))) {
+      res.status(404).json({ error: 'not_found' });
+      return;
+    }
+    const { rows } = await pool.query<{ messageId: string; readAt: Date }>(
+      `SELECT message_id AS "messageId", read_at AS "readAt" FROM message_status
+       WHERE chat_id = $1 AND sender_id = $2 AND read_at IS NOT NULL`,
+      [chatId, userId],
+    );
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ receipts: rows });
   });
 
 

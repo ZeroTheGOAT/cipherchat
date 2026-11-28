@@ -42,8 +42,8 @@ export function HomePage() {
   }
 
   if (isMobile) {
-    if (chatId && chat) return <ChatView chatId={chatId} isMobile />;
-    if (groupId && group) return <GroupChatView groupId={groupId} isMobile />;
+    if (chatId && chat) return <ChatView key={chatId} chatId={chatId} isMobile />;
+    if (groupId && group) return <GroupChatView key={groupId} groupId={groupId} isMobile />;
     return <ContactSidebar isMobile />;
   }
 
@@ -53,9 +53,9 @@ export function HomePage() {
     <HStack height="100dvh" gap={0} wrap="nowrap">
       <ContactSidebar />
       {chatId && chat ? (
-        <ChatView chatId={chatId} isMobile={false} />
+        <ChatView key={chatId} chatId={chatId} isMobile={false} />
       ) : groupId && group ? (
-        <GroupChatView groupId={groupId} isMobile={false} />
+        <GroupChatView key={groupId} groupId={groupId} isMobile={false} />
       ) : (chatId && !chat) || (groupId && !group) ? (
         <Center width="100%" height="100%" style={{ flex: 1 }}>
           <Spinner label="Loading conversation…" />

@@ -10,6 +10,12 @@ import { api } from './api.ts';
 const urlCache = new Map<string, string>();
 const inflight = new Map<string, Promise<string | null>>();
 
+export async function decryptMediaUrl(payload: MediaPayload, ciphertext: Uint8Array): Promise<string> {
+  const plain = await decryptMediaBytes(ciphertext, payload.keyB64, payload.ivB64, payload.sha256B64);
+  const blob = new Blob([plain as BlobPart], { type: payload.mimeType || 'application/octet-stream' });
+  return URL.createObjectURL(blob);
+}
+
 export async function loadDecryptedMediaUrl(payload: MediaPayload): Promise<string | null> {
   const cached = urlCache.get(payload.mediaId);
   if (cached) return cached;
@@ -20,9 +26,7 @@ export async function loadDecryptedMediaUrl(payload: MediaPayload): Promise<stri
       try {
         const res = await api.downloadMedia(payload.mediaId);
         if (!res.ok) return null;
-        const plain = await decryptMediaBytes(res.data, payload.keyB64, payload.ivB64, payload.sha256B64);
-        const blob = new Blob([plain as BlobPart], { type: payload.mimeType || 'application/octet-stream' });
-        const url = URL.createObjectURL(blob);
+        const url = await decryptMediaUrl(payload, res.data);
         urlCache.set(payload.mediaId, url);
         return url;
       } catch {

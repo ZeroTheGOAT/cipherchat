@@ -24,13 +24,13 @@ export async function signupProfile(browser: Browser, username: string): Promise
   await page.getByLabel('Username').fill(username);
   await page.getByLabel('Password').fill('password-123');
   await page.getByRole('button', { name: 'Create account' }).click();
-  await expect(page.getByRole('button', { name: 'Invite', exact: true })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole('button', { name: 'Chat actions' })).toBeVisible({ timeout: 15_000 });
   return { context, page, username };
 }
 
 /** Alice creates an invite; Bob opens the link and accepts it. */
 export async function createAndAcceptInvite(alice: Profile, bob: Profile): Promise<void> {
-  await alice.page.getByRole('button', { name: 'Invite', exact: true }).click();
+  await chooseChatAction(alice.page, 'Invite');
   const dialog = alice.page.locator('dialog[open]');
   const input = dialog.getByLabel('Invite link');
   await expect(input).toHaveValue(/\/invite\//, { timeout: 10_000 });
@@ -43,6 +43,11 @@ export async function createAndAcceptInvite(alice: Profile, bob: Profile): Promi
 
   await alice.page.reload();
   await expect(alice.page.getByText(bob.username).first()).toBeVisible({ timeout: 10_000 });
+}
+
+export async function chooseChatAction(page: Page, name: string): Promise<void> {
+  await page.getByRole('button', { name: 'Chat actions' }).click();
+  await page.getByRole('menuitem', { name, exact: true }).click();
 }
 
 /** Open a chat from the contact list by peer username. */

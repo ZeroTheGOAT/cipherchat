@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Button } from '@astryxdesign/core/Button';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
@@ -16,10 +16,12 @@ export function InviteButton({
   label = 'Invite',
   width,
   variant = 'primary',
+  renderTrigger,
 }: {
   label?: string;
   width?: string;
   variant?: 'primary' | 'secondary';
+  renderTrigger?: (open: () => void) => ReactNode;
 }) {
   const state = useAppState();
   const [inviteOpen, setInviteOpen] = useState(false);
@@ -58,7 +60,9 @@ export function InviteButton({
 
   return (
     <>
-      <Button variant={variant} label={label} onClick={() => void openInvite()} width={width} />
+      {renderTrigger
+        ? renderTrigger(() => void openInvite())
+        : <Button variant={variant} label={label} onClick={() => void openInvite()} width={width} />}
       <Dialog isOpen={inviteOpen} onOpenChange={(open) => (open ? null : closeInvite())} width={420}>
         <VStack gap={4} hAlign="center">
           <DialogHeader title="Invite to CipherChat" />

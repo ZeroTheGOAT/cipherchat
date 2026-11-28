@@ -2,7 +2,7 @@
  * Mobile viewport checks: single-pane navigation, back button, composer usability.
  */
 
-import { test, expect, devices } from '@playwright/test';
+import { test, expect, devices, type Locator, type Page } from '@playwright/test';
 import {
   createAndAcceptInvite,
   openChat,
@@ -18,7 +18,26 @@ const mobile = devices['Pixel 7'];
 let alice: Profile;
 let bob: Profile;
 
-test('mobile layout: list/chat navigation and encrypted send', async ({ browser }) => {
+async function swipe(page: Page, target: Locator, dx: number, dy: number) {
+  const box = await target.boundingBox();
+  if (!box) throw new Error('Swipe target is not visible');
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+    for (let step = 1; step <= 8; step++) {
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchMove', touchPoints: [{ x: x + dx * step / 8, y: y + dy * step / 8 }],
+      });
+    }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  } finally {
+    await cdp.detach();
+  }
+}
+
+test('mobile chat scrolls with the composer blurred, follows sends, and supports both swipes', async ({ browser }) => {
   const ctxA = await browser.newContext({ ...mobile });
   const ctxB = await browser.newContext({ ...mobile });
   try {
@@ -30,22 +49,76 @@ test('mobile layout: list/chat navigation and encrypted send', async ({ browser 
       await p.page.getByLabel('Username').fill(p.username);
       await p.page.getByLabel('Password').fill('password-123');
       await p.page.getByRole('button', { name: 'Create account' }).click();
-      await expect(p.page.getByRole('button', { name: 'Invite', exact: true })).toBeVisible({ timeout: 15_000 });
+      await expect(p.page.getByRole('button', { name: 'Chat actions' })).toBeVisible({ timeout: 15_000 });
     }
 
     await createAndAcceptInvite(alice, bob);
     await verifyPair(alice, bob);
 
     await openChat(alice, bob.username);
+    await bob.page.goto('/');
     await expect(alice.page.getByRole('button', { name: /back/i })).toBeVisible();
 
     const text = `mobile-${Date.now()}`;
+    const history = alice.page.getByTestId('message-scroll');
+    const composer = alice.page.getByRole('textbox', { name: 'Message input' });
+    for (let index = 0; index < 12; index++) {
+      const historyText = `Earlier message ${index}`;
+      await sendMessage(alice.page, historyText);
+      await expect(history.getByText(historyText, { exact: true })).toBeVisible();
+    }
+
+    const distanceFromBottom = () => history.evaluate((element) => element.scrollHeight - element.clientHeight - element.scrollTop);
+    await expect.poll(distanceFromBottom).toBeLessThanOrEqual(1);
+    await composer.evaluate((el) => el.blur());
+    await swipe(alice.page, history, 0, 180);
+    await expect.poll(distanceFromBottom).toBeGreaterThan(80);
+    await expect(alice.page.getByRole('group', { name: 'Replying to message' })).toHaveCount(0);
+
     await sendMessage(alice.page, text);
+    const sent = history.getByRole('article').filter({ hasText: text });
+    await expect(sent.getByRole('button', { name: /sent|delivered/i })).toBeVisible();
+    await expect.poll(distanceFromBottom).toBeLessThanOrEqual(1);
+    const messageBox = await sent.boundingBox();
+    const composerBox = await composer.boundingBox();
+    expect(messageBox!.y + messageBox!.height).toBeLessThan(composerBox!.y);
+
+    // Simulate the keyboard shrinking the visual viewport independently of the page.
+    const keyboardTop = await alice.page.evaluate(() => {
+      const viewport = window.visualViewport!;
+      const height = viewport.height - 250;
+      Object.defineProperty(viewport, 'height', { configurable: true, value: height });
+      viewport.dispatchEvent(new Event('resize'));
+      return height;
+    });
+    await expect.poll(async () => {
+      const box = await composer.boundingBox();
+      return box ? box.y + box.height : Infinity;
+    }).toBeLessThan(keyboardTop);
+    await expect.poll(distanceFromBottom).toBeLessThanOrEqual(1);
+    await alice.page.evaluate(() => {
+      const viewport = window.visualViewport!;
+      Reflect.deleteProperty(viewport, 'height');
+      viewport.dispatchEvent(new Event('resize'));
+    });
+
     await openChat(bob, alice.username);
-    await expect(bob.page.locator('[data-sender]').getByText(text)).toBeVisible({ timeout: 15_000 });
+    const incoming = bob.page.getByTestId('message-scroll').getByText(text, { exact: true });
+    await expect(incoming).toBeInViewport();
+    await expect(sent.getByRole('button', { name: 'Read', exact: true })).toBeVisible();
+    const status = sent.getByRole('status', { name: 'Message status' });
+    await expect(status).toHaveCount(0);
+    await swipe(alice.page, sent.getByText(text, { exact: true }), -80, 0);
+    await expect(status).toContainText(/Read.*(ago|now)/i);
+
+    await swipe(bob.page, incoming, 80, 0);
+    await expect(bob.page.getByRole('group', { name: 'Replying to message' })).toContainText(text);
+    const reply = 'Reply from mobile';
+    await sendMessage(bob.page, reply);
+    await expect(history.getByRole('article').filter({ hasText: reply })).toContainText(text);
 
     await alice.page.getByRole('button', { name: /back/i }).click();
-    await expect(alice.page.getByRole('button', { name: 'Invite', exact: true })).toBeVisible();
+    await expect(alice.page.getByRole('button', { name: 'Chat actions' })).toBeVisible();
   } finally {
     await ctxA.close().catch(() => {});
     await ctxB.close().catch(() => {});

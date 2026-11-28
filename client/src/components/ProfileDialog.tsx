@@ -6,6 +6,7 @@ import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { Divider } from '@astryxdesign/core/Divider';
 import { Heading } from '@astryxdesign/core/Heading';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
+import { Switch } from '@astryxdesign/core/Switch';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { useToast } from '@astryxdesign/core/Toast';
@@ -36,6 +37,7 @@ export function ProfileDialog({ isOpen, onClose }: { isOpen: boolean; onClose: (
   const state = useAppState();
   const showToast = useToast();
   const backupFileRef = useRef<HTMLInputElement | null>(null);
+  const [stealthBusy, setStealthBusy] = useState(false);
 
   // username editing
   const [editingUsername, setEditingUsername] = useState(false);
@@ -247,6 +249,20 @@ export function ProfileDialog({ isOpen, onClose }: { isOpen: boolean; onClose: (
           )}
         </VStack>
 
+        <Divider />
+        <Switch
+          label="Stealth mode"
+          description="Appear offline and hide your last-seen and typing status."
+          value={user.stealthMode}
+          isLoading={stealthBusy}
+          isDisabled={stealthBusy}
+          changeAction={async (enabled) => {
+            setStealthBusy(true);
+            const result = await controller.setStealthMode(enabled);
+            setStealthBusy(false);
+            if (!result.ok) showToast({ body: 'Could not update stealth mode.' });
+          }}
+        />
         <Divider />
 
         {/* Password */}

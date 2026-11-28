@@ -23,7 +23,8 @@ import type {
   NetworkInfo,
   PublicKeyBundle,
   RelayStatus,
-  User,
+  ServerToClientEvents,
+  SessionUser,
   WrappedSenderKey,
 } from '@relayview/shared/types';
 import { MAX_MEDIA_BYTES } from '@relayview/shared/types';
@@ -31,8 +32,10 @@ import { makeEnvelope, validateEnvelope, type Envelope } from '@relayview/shared
 import {
   decodeMessagePayload,
   encodeMediaPayload,
+  encodeTextPayload,
   previewTextForPayload,
   type MessagePayload,
+  type ViewOnce,
 } from '@relayview/shared/payload';
 import {
   decryptBackup,
@@ -76,6 +79,7 @@ export interface DisplayMessage {
   clientSentAt: number;
   sendState: SendState | null;
   acceptedAt: string | null;
+  readAt?: string;
 }
 
 export interface ChatState {
@@ -109,7 +113,7 @@ export interface TypingEntry {
 
 export interface AppState {
   phase: 'booting' | 'unauthenticated' | 'ready';
-  user: User | null;
+  user: SessionUser | null;
   keysPresent: boolean;
   missingKeys: boolean;
   chats: ChatState[];
@@ -202,7 +206,7 @@ class Controller {
     await this.finishLogin(me.data.user);
   }
 
-  private async finishLogin(user: User): Promise<void> {
+  private async finishLogin(user: SessionUser): Promise<void> {
     const keyRec = await db.loadKeys(user.id);
     if (keyRec) {
       this.keys = { ecdh: keyRec.ecdh, ecdsa: keyRec.ecdsa };
@@ -285,6 +289,16 @@ class Controller {
     if (!res.ok) return { ok: false, error: res.error };
     this.patch({ user: res.data.user });
     return { ok: true };
+  }
+
+  async setStealthMode(stealthMode: boolean): Promise<{ ok: boolean }> {
+    const userId = this.state.user?.id;
+    const result = await api.setStealthMode(stealthMode);
+    const user = this.state.user;
+    if (result.ok && user && user.id === userId) {
+      this.patch({ user: { ...user, stealthMode: result.data.stealthMode } });
+    }
+    return { ok: result.ok };
   }
 
   async changePassword(currentPassword: string, newPassword: string): Promise<{ ok: boolean; error?: string }> {
@@ -464,6 +478,7 @@ class Controller {
       if (incomingIds.length > 0) {
         this.socket?.emit('chat:read', { chatId, messageIds: incomingIds });
       }
+      void this.syncReadReceipts(chatId);
     }
   }
 
@@ -483,6 +498,7 @@ class Controller {
       clientSentAt: m.envelope.clientSentAt,
       sendState: m.sendState,
       acceptedAt: m.acceptedAt,
+      readAt: m.readAt,
     };
   }
 
@@ -563,6 +579,8 @@ class Controller {
       void this.refreshChats();
       void this.refreshGroups();
       void this.retryUnsent();
+      const activeChat = this.state.chats.find((chat) => chat.summary.chatId === this.activeChatId);
+      if (activeChat?.verification === 'verified') void this.syncReadReceipts(activeChat.summary.chatId);
     });
     socket.on('disconnect', () => this.patch({ socketConnected: false }));
 
@@ -574,13 +592,13 @@ class Controller {
     });
 
     // Read receipts
-    socket.on('chat:read', (payload: { chatId: string; readerId: string; messageIds: string[] }) => {
-      void this.applyReadReceipt(payload.chatId, payload.messageIds);
+    socket.on('chat:read', ({ chatId, messageIds, readAt }: Parameters<ServerToClientEvents['chat:read']>[0]) => {
+      void this.applyReadReceipts(chatId, messageIds.map((messageId) => ({ messageId, readAt })));
     });
 
     // Presence
     socket.on('presence:snapshot', (payload: { onlineUserIds: string[]; lastSeen: Record<string, string> }) => {
-      const next: Record<string, PresenceInfo> = { ...this.state.presence };
+      const next: Record<string, PresenceInfo> = {};
       for (const [uid, ts] of Object.entries(payload.lastSeen)) {
         next[uid] = { online: false, lastSeenAt: ts };
       }
@@ -590,12 +608,23 @@ class Controller {
       this.patch({ presence: next });
     });
     socket.on('presence:update', (payload: { userId: string; online: boolean; lastSeenAt: string | null }) => {
+      const typingByChat = { ...this.state.typingByChat };
+      if (!payload.online) {
+        for (const [chatId, entries] of Object.entries(typingByChat)) {
+          typingByChat[chatId] = entries.filter((entry) => entry.userId !== payload.userId);
+        }
+      }
       this.patch({
+        typingByChat,
         presence: {
           ...this.state.presence,
           [payload.userId]: { online: payload.online, lastSeenAt: payload.lastSeenAt },
         },
       });
+    });
+    socket.on('presence:setting', ({ stealthMode }) => {
+      const user = this.state.user;
+      if (user && user.stealthMode !== stealthMode) this.patch({ user: { ...user, stealthMode } });
     });
 
     // Typing indicators
@@ -647,7 +676,7 @@ class Controller {
 
   /** Notify peer(s) that user is typing; automatically sends typing:stop after 2.5s idle. */
   notifyTyping(chatId: string, isGroup = false): void {
-    if (!this.socket?.connected) return;
+    if (!this.socket?.connected || this.state.user?.stealthMode) return;
     const key = `${isGroup ? 'g' : 'c'}:${chatId}`;
     if (!this.typingTimers.has(key)) {
       this.socket.emit('typing:start', { chatId, isGroup });
@@ -673,20 +702,22 @@ class Controller {
     }
   }
 
-  private async applyReadReceipt(chatId: string, messageIds: string[]): Promise<void> {
+  private async syncReadReceipts(chatId: string): Promise<void> {
+    const res = await api.readReceipts(chatId);
+    if (res.ok) await this.applyReadReceipts(chatId, res.data.receipts);
+  }
+
+  private async applyReadReceipts(chatId: string, receipts: { messageId: string; readAt: string }[]): Promise<void> {
+    if (receipts.length === 0) return;
+    await db.saveReadReceipts(chatId, receipts);
     const chat = this.state.chats.find((c) => c.summary.chatId === chatId);
     if (!chat) return;
-    const set = new Set(messageIds);
-    let changed = false;
+    const readTimes = new Map(receipts.map(({ messageId, readAt }) => [messageId, readAt]));
     const updatedMessages = chat.messages.map((m) => {
-      if (m.direction === 'out' && set.has(m.messageId) && m.sendState !== 'read') {
-        changed = true;
-        void db.updateSendState(chatId, m.messageId, 'read');
-        return { ...m, sendState: 'read' as SendState };
-      }
-      return m;
+      const readAt = readTimes.get(m.messageId);
+      return m.direction === 'out' && readAt && !m.readAt ? { ...m, sendState: 'read' as const, readAt } : m;
     });
-    if (changed) {
+    if (updatedMessages.some((message, index) => message !== chat.messages[index])) {
       await this.patchChat(chatId, { messages: updatedMessages });
     }
   }
@@ -802,14 +833,14 @@ class Controller {
   /* 1:1 sending (text + encrypted media/files)                      */
   /* -------------------------------------------------------------- */
 
-  async send(chatId: string, plaintext: string): Promise<{ ok: boolean; error?: string }> {
+  async send(chatId: string, plaintext: string, replyToId?: string): Promise<{ ok: boolean; error?: string }> {
     const text = plaintext.trim();
     if (!text) return { ok: false, error: 'empty' };
     this.stopTyping(chatId, false);
-    return this.sendRawPayload(chatId, text);
+    return this.sendRawPayload(chatId, replyToId ? encodeTextPayload(text, replyToId) : text);
   }
 
-  async sendMedia(chatId: string, file: File, caption?: string): Promise<{ ok: boolean; error?: string }> {
+  async sendMedia(chatId: string, file: File, caption?: string, replyToId?: string, viewOnce?: ViewOnce): Promise<{ ok: boolean; error?: string }> {
     const chat = this.state.chats.find((c) => c.summary.chatId === chatId);
     if (!chat || !this.keys || !this.state.user) return { ok: false, error: 'not_ready' };
     if (chat.verification !== 'verified') return { ok: false, error: 'unverified' };
@@ -818,7 +849,7 @@ class Controller {
 
     const rawBytes = new Uint8Array(await file.arrayBuffer());
     const encrypted = await encryptMediaBytes(rawBytes);
-    const uploaded = await api.uploadMedia({ chatId }, encrypted.ciphertext);
+    const uploaded = await api.uploadMedia({ chatId }, encrypted.ciphertext, !!viewOnce);
     if (!uploaded.ok) return { ok: false, error: uploaded.error };
 
     const payloadJson = encodeMediaPayload({
@@ -830,6 +861,8 @@ class Controller {
       ivB64: encrypted.ivB64,
       sha256B64: encrypted.sha256B64,
       caption: caption?.trim() || undefined,
+      replyToId,
+      viewOnce,
     });
 
     return this.sendRawPayload(chatId, payloadJson);
@@ -933,7 +966,7 @@ class Controller {
     await this.patchChat(chatId, {
       messages: chat.messages.map((m) =>
         m.messageId === messageId
-          ? { ...m, sendState, acceptedAt: acceptedAt !== undefined ? acceptedAt : m.acceptedAt }
+          ? { ...m, sendState: m.sendState === 'read' ? m.sendState : sendState, acceptedAt: acceptedAt !== undefined ? acceptedAt : m.acceptedAt }
           : m,
       ),
     });
@@ -1160,14 +1193,14 @@ class Controller {
     });
   }
 
-  async sendGroup(groupId: string, text: string): Promise<{ ok: boolean; error?: string }> {
+  async sendGroup(groupId: string, text: string, replyToId?: string): Promise<{ ok: boolean; error?: string }> {
     const trimmed = text.trim();
     if (!trimmed) return { ok: false, error: 'empty' };
     this.stopTyping(groupId, true);
-    return this.sendGroupRawPayload(groupId, trimmed);
+    return this.sendGroupRawPayload(groupId, replyToId ? encodeTextPayload(trimmed, replyToId) : trimmed);
   }
 
-  async sendGroupMedia(groupId: string, file: File, caption?: string): Promise<{ ok: boolean; error?: string }> {
+  async sendGroupMedia(groupId: string, file: File, caption?: string, replyToId?: string, viewOnce?: ViewOnce): Promise<{ ok: boolean; error?: string }> {
     const group = this.state.groups.find((g) => g.summary.groupId === groupId);
     if (!group || !this.keys || !this.state.user) return { ok: false, error: 'not_ready' };
     if (file.size === 0) return { ok: false, error: 'empty_file' };
@@ -1175,7 +1208,7 @@ class Controller {
 
     const rawBytes = new Uint8Array(await file.arrayBuffer());
     const encrypted = await encryptMediaBytes(rawBytes);
-    const uploaded = await api.uploadMedia({ groupId }, encrypted.ciphertext);
+    const uploaded = await api.uploadMedia({ groupId }, encrypted.ciphertext, !!viewOnce);
     if (!uploaded.ok) return { ok: false, error: uploaded.error };
 
     const payloadJson = encodeMediaPayload({
@@ -1187,6 +1220,8 @@ class Controller {
       ivB64: encrypted.ivB64,
       sha256B64: encrypted.sha256B64,
       caption: caption?.trim() || undefined,
+      replyToId,
+      viewOnce,
     });
     return this.sendGroupRawPayload(groupId, payloadJson);
   }

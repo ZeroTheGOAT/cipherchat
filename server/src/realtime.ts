@@ -38,7 +38,7 @@ async function getRelatedPeerIds(pool: pg.Pool, userId: string): Promise<string[
   return rows.map((r) => r.peer_id);
 }
 
-export function setupRealtime(httpServer: HttpServer, pool: pg.Pool, config: ServerConfig): Io {
+export function setupRealtime(httpServer: HttpServer, pool: pg.Pool, config: ServerConfig) {
   const io: Io = new SocketServer(httpServer, {
     // same-origin deployment: no CORS needed; cross-origin dev goes through the Vite proxy
     cors: { origin: false },
@@ -46,6 +46,22 @@ export function setupRealtime(httpServer: HttpServer, pool: pg.Pool, config: Ser
   });
 
   const lastSeenMap = new Map<string, string>();
+
+  async function isStealth(userId: string): Promise<boolean> {
+    const { rows } = await pool.query<{ stealth_mode: boolean }>('SELECT stealth_mode FROM users WHERE id = $1', [userId]);
+    return rows[0]?.stealth_mode ?? true;
+  }
+
+  async function publishPresence(userId: string, disconnected = false) {
+    const peers = await getRelatedPeerIds(pool, userId);
+    const stealthMode = await isStealth(userId);
+    const online = !stealthMode && isUserOnline(io, userId);
+    if (stealthMode) lastSeenMap.delete(userId);
+    else if (disconnected && !online) lastSeenMap.set(userId, new Date().toISOString());
+    const lastSeenAt = online ? null : lastSeenMap.get(userId) ?? null;
+    emitToUser(io, userId, 'presence:setting', { stealthMode });
+    for (const peerId of peers) emitToUser(io, peerId, 'presence:update', { userId, online, lastSeenAt });
+  }
 
   io.use(async (socket, next) => {
     try {
@@ -91,19 +107,19 @@ export function setupRealtime(httpServer: HttpServer, pool: pg.Pool, config: Ser
 
     // Presence snapshot + broadcast online transition to peers
     void getRelatedPeerIds(pool, userId)
-      .then((peers) => {
-        const onlineUserIds = peers.filter((pid) => isUserOnline(io, pid));
+      .then(async (peers) => {
+        const { rows } = await pool.query<{ id: string }>(
+          'SELECT id FROM users WHERE id = ANY($1::uuid[]) AND NOT stealth_mode', [peers],
+        );
+        const visibleIds = rows.map(({ id }) => id);
+        const onlineUserIds = visibleIds.filter((pid) => isUserOnline(io, pid));
         const lastSeen: Record<string, string> = {};
-        for (const pid of peers) {
+        for (const pid of visibleIds) {
           const ts = lastSeenMap.get(pid);
           if (ts) lastSeen[pid] = ts;
         }
         socket.emit('presence:snapshot', { onlineUserIds, lastSeen });
-        if (!wasOnline) {
-          for (const pid of peers) {
-            emitToUser(io, pid, 'presence:update', { userId, online: true, lastSeenAt: null });
-          }
-        }
+        if (!wasOnline) await publishPresence(userId);
       })
       .catch(() => {});
 
@@ -113,6 +129,7 @@ export function setupRealtime(httpServer: HttpServer, pool: pg.Pool, config: Ser
       if (isGroup) {
         if (!(await isGroupMember(pool, chatId, userId))) return;
         const members = await getGroupMemberIds(pool, chatId);
+        if (typing && await isStealth(userId)) return;
         for (const mid of members) {
           if (mid !== userId) {
             emitToUser(io, mid, 'typing:update', { chatId, isGroup: true, userId, username, typing });
@@ -120,7 +137,7 @@ export function setupRealtime(httpServer: HttpServer, pool: pg.Pool, config: Ser
         }
       } else {
         const chat = await getChatIfParticipant(pool, chatId, userId);
-        if (!chat) return;
+        if (!chat || (typing && await isStealth(userId))) return;
         const peerId = chat.user_a === userId ? chat.user_b : chat.user_a;
         emitToUser(io, peerId, 'typing:update', { chatId, isGroup: false, userId, username, typing });
       }
@@ -139,14 +156,22 @@ export function setupRealtime(httpServer: HttpServer, pool: pg.Pool, config: Ser
       const cleanIds = messageIds.filter((id) => isUuid(id)).slice(0, 100);
       if (cleanIds.length === 0) return;
       void getChatIfParticipant(pool, chatId, userId)
-        .then((chat) => {
+        .then(async (chat) => {
           if (!chat) return;
           const peerId = chat.user_a === userId ? chat.user_b : chat.user_a;
+          const { rows } = await pool.query<{ message_id: string; read_at: Date }>(
+            `UPDATE message_status SET read_at = now()
+             WHERE chat_id = $1 AND recipient_id = $2 AND message_id = ANY($3::uuid[])
+               AND state = 'delivered' AND read_at IS NULL
+             RETURNING message_id, read_at`,
+            [chatId, userId, cleanIds],
+          );
+          if (!rows[0]) return;
           emitToUser(io, peerId, 'chat:read', {
             chatId,
             readerId: userId,
-            messageIds: cleanIds,
-            readAt: new Date().toISOString(),
+            messageIds: rows.map(({ message_id }) => message_id),
+            readAt: rows[0].read_at.toISOString(),
           });
         })
         .catch(() => {});
@@ -233,21 +258,11 @@ export function setupRealtime(httpServer: HttpServer, pool: pg.Pool, config: Ser
     });
 
     socket.on('disconnect', () => {
-      if (!isUserOnline(io, userId)) {
-        const nowIso = new Date().toISOString();
-        lastSeenMap.set(userId, nowIso);
-        void getRelatedPeerIds(pool, userId)
-          .then((peers) => {
-            for (const pid of peers) {
-              emitToUser(io, pid, 'presence:update', { userId, online: false, lastSeenAt: nowIso });
-            }
-          })
-          .catch(() => {});
-      }
+      if (!isUserOnline(io, userId)) void publishPresence(userId, true).catch(() => {});
     });
   });
 
-  return io;
+  return { io, publishPresence };
 }
 
 export function emitToUser<K extends keyof ServerToClientEvents>(

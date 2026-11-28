@@ -31,6 +31,7 @@ export function mediaRoutes(pool: pg.Pool, config: ServerConfig): Router {
     async (req: AuthedRequest, res: Response) => {
       const chatIdHeader = typeof req.headers['x-chat-id'] === 'string' ? req.headers['x-chat-id'] : null;
       const groupIdHeader = typeof req.headers['x-group-id'] === 'string' ? req.headers['x-group-id'] : null;
+      const viewOnce = req.headers['x-view-once'] === '1';
 
       if ((!chatIdHeader && !groupIdHeader) || (chatIdHeader && groupIdHeader)) {
         res.status(400).json({ error: 'missing_scope' });
@@ -61,53 +62,84 @@ export function mediaRoutes(pool: pg.Pool, config: ServerConfig): Router {
 
       const id = newUuid();
       await pool.query(
-        `INSERT INTO media_blobs (id, uploader_id, chat_id, group_id, ciphertext, byte_length)
-         VALUES ($1, $2, $3, $4, $5, $6)`,
-        [id, req.user!.id, chatIdHeader, groupIdHeader, body, body.length],
+        `INSERT INTO media_blobs (id, uploader_id, chat_id, group_id, ciphertext, byte_length, view_once)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        [id, req.user!.id, chatIdHeader, groupIdHeader, body, body.length, viewOnce],
       );
 
       res.status(201).json({ mediaId: id, size: body.length });
     },
   );
 
-  /** Download an encrypted media/file blob if requester belongs to its chat or group. */
-  r.get('/api/media/:id', requireAuth, async (req: AuthedRequest, res: Response) => {
+  async function findReadableMedia(req: AuthedRequest) {
     const id = req.params['id'] ?? '';
-    if (!isUuid(id)) {
-      res.status(404).json({ error: 'not_found' });
-      return;
-    }
+    if (!isUuid(id)) return null;
     const { rows } = await pool.query<{
+      id: string;
       uploader_id: string;
       chat_id: string | null;
       group_id: string | null;
-      ciphertext: Buffer;
+      view_once: boolean;
     }>(
-      'SELECT uploader_id, chat_id, group_id, ciphertext FROM media_blobs WHERE id = $1',
+      'SELECT id, uploader_id, chat_id, group_id, view_once FROM media_blobs WHERE id = $1',
       [id],
     );
     const row = rows[0];
-    if (!row) {
-      res.status(404).json({ error: 'not_found' });
-      return;
-    }
+    if (!row) return null;
 
     const userId = req.user!.id;
-    let allowed = row.uploader_id === userId;
-    if (!allowed && row.chat_id) {
-      allowed = !!(await getChatIfParticipant(pool, row.chat_id, userId));
-    }
-    if (!allowed && row.group_id) {
-      allowed = await isGroupMember(pool, row.group_id, userId);
-    }
-    if (!allowed) {
+    if (row.uploader_id === userId) return row.view_once ? null : row;
+    if (row.chat_id && await getChatIfParticipant(pool, row.chat_id, userId)) return row;
+    if (row.group_id && await isGroupMember(pool, row.group_id, userId)) return row;
+    return null;
+  }
+
+  r.get('/api/media/:id', requireAuth, async (req: AuthedRequest, res: Response) => {
+    const media = await findReadableMedia(req);
+    if (!media || media.view_once) {
       res.status(404).json({ error: 'not_found' });
       return;
     }
+    const { rows } = await pool.query<{ ciphertext: Buffer }>('SELECT ciphertext FROM media_blobs WHERE id = $1', [media.id]);
+    if (!rows[0]) {
+      res.status(404).json({ error: 'not_found' });
+      return;
+    }
+    res.type('application/octet-stream').set('Cache-Control', 'private, max-age=86400').send(rows[0].ciphertext);
+  });
 
-    res.setHeader('Content-Type', 'application/octet-stream');
-    res.setHeader('Cache-Control', 'private, max-age=86400');
-    res.send(row.ciphertext);
+  r.get('/api/media/:id/view', requireAuth, async (req: AuthedRequest, res: Response) => {
+    const media = await findReadableMedia(req);
+    res.setHeader('Cache-Control', 'no-store');
+    if (!media?.view_once) {
+      res.status(404).json({ error: 'not_found' });
+      return;
+    }
+    const { rowCount } = await pool.query('SELECT 1 FROM media_views WHERE media_id = $1 AND user_id = $2', [media.id, req.user!.id]);
+    res.json({ opened: !!rowCount });
+  });
+
+  r.post('/api/media/:id/view', requireAuth, async (req: AuthedRequest, res: Response) => {
+    const media = await findReadableMedia(req);
+    res.setHeader('Cache-Control', 'no-store');
+    if (!media?.view_once) {
+      res.status(404).json({ error: 'not_found' });
+      return;
+    }
+    const { rows } = await pool.query<{ ciphertext: Buffer }>(
+      `WITH claimed AS (
+         INSERT INTO media_views (media_id, user_id)
+         SELECT id, $2 FROM media_blobs WHERE id = $1 AND view_once
+         ON CONFLICT DO NOTHING RETURNING media_id
+       )
+       SELECT b.ciphertext FROM media_blobs b JOIN claimed c ON c.media_id = b.id`,
+      [media.id, req.user!.id],
+    );
+    if (!rows[0]) {
+      res.status(410).json({ error: 'already_opened' });
+      return;
+    }
+    res.type('application/octet-stream').send(rows[0].ciphertext);
   });
 
   return r;

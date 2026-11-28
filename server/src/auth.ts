@@ -6,11 +6,11 @@
 import type { Request, Response, NextFunction } from 'express';
 import type pg from 'pg';
 import argon2 from 'argon2';
-import type { User } from '@relayview/shared/types';
+import type { SessionUser } from '@relayview/shared/types';
 import { parseCookies, randomToken, sha256 } from './security.ts';
 
 export interface AuthedRequest extends Request {
-  user?: User;
+  user?: SessionUser;
   sessionToken?: string;
 }
 
@@ -46,9 +46,9 @@ export async function destroySession(pool: pg.Pool, token: string): Promise<void
   await pool.query('DELETE FROM sessions WHERE token_hash = $1', [sha256(token)]);
 }
 
-export async function lookupSession(pool: pg.Pool, token: string): Promise<User | null> {
-  const { rows } = await pool.query(
-    `SELECT u.id, u.username, u.created_at AS "createdAt"
+export async function lookupSession(pool: pg.Pool, token: string): Promise<SessionUser | null> {
+  const { rows } = await pool.query<SessionUser>(
+    `SELECT u.id, u.username, u.created_at AS "createdAt", u.stealth_mode AS "stealthMode"
      FROM sessions s JOIN users u ON u.id = s.user_id
      WHERE s.token_hash = $1 AND s.expires_at > now()`,
     [sha256(token)],

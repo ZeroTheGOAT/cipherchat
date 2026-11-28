@@ -37,7 +37,7 @@ function validBundleShape(b: unknown): b is PublicKeyBundle {
   );
 }
 
-export function accountRoutes(pool: pg.Pool, config: ServerConfig): Router {
+export function accountRoutes(pool: pg.Pool, config: ServerConfig, publishPresence: (userId: string) => Promise<void>): Router {
   const r = Router();
   const authLimiter = rateLimit(config.rateLimitAuthPerMinute, 60_000);
 
@@ -96,7 +96,7 @@ export function accountRoutes(pool: pg.Pool, config: ServerConfig): Router {
       sessionCookieValue(session.token, config.sessionTtlDays * 24 * 3600, config.isProduction),
     );
     auditLog('signup', { userId });
-    res.json({ user: { id: userId, username: uname, createdAt: new Date().toISOString() } });
+    res.json({ user: { id: userId, username: uname, createdAt: new Date().toISOString(), stealthMode: false } });
   });
 
   r.post('/api/login', authLimiter, async (req: AuthedRequest, res: Response) => {
@@ -105,8 +105,8 @@ export function accountRoutes(pool: pg.Pool, config: ServerConfig): Router {
       res.status(400).json({ error: 'invalid_input' });
       return;
     }
-    const { rows } = await pool.query<{ id: string; username: string; password_hash: string; created_at: Date }>(
-      'SELECT id, username, password_hash, created_at FROM users WHERE username = $1',
+    const { rows } = await pool.query<{ id: string; username: string; password_hash: string; created_at: Date; stealth_mode: boolean }>(
+      'SELECT id, username, password_hash, created_at, stealth_mode FROM users WHERE username = $1',
       [username.toLowerCase()],
     );
     const user = rows[0];
@@ -124,7 +124,7 @@ export function accountRoutes(pool: pg.Pool, config: ServerConfig): Router {
       sessionCookieValue(session.token, config.sessionTtlDays * 24 * 3600, config.isProduction),
     );
     auditLog('login', { userId: user.id });
-    res.json({ user: { id: user.id, username: user.username, createdAt: user.created_at.toISOString() } });
+    res.json({ user: { id: user.id, username: user.username, createdAt: user.created_at.toISOString(), stealthMode: user.stealth_mode } });
   });
 
   r.post('/api/logout', async (req: AuthedRequest, res: Response) => {
@@ -139,6 +139,18 @@ export function accountRoutes(pool: pg.Pool, config: ServerConfig): Router {
       return;
     }
     res.json({ user: req.user });
+  });
+
+  r.patch('/api/me/presence', requireAuth, async (req: AuthedRequest, res: Response) => {
+    const { stealthMode } = req.body ?? {};
+    if (typeof stealthMode !== 'boolean') {
+      res.status(400).json({ error: 'invalid_input' });
+      return;
+    }
+    const userId = req.user!.id;
+    await pool.query('UPDATE users SET stealth_mode = $1 WHERE id = $2', [stealthMode, userId]);
+    await publishPresence(userId);
+    res.json({ stealthMode });
   });
 
   /** Change the account username. Exact-match contact lookup and chat
@@ -160,8 +172,8 @@ export function accountRoutes(pool: pg.Pool, config: ServerConfig): Router {
       return;
     }
     try {
-      const { rows } = await pool.query<{ id: string; username: string; created_at: Date }>(
-        'UPDATE users SET username = $1 WHERE id = $2 RETURNING id, username, created_at',
+      const { rows } = await pool.query<{ id: string; username: string; created_at: Date; stealth_mode: boolean }>(
+        'UPDATE users SET username = $1 WHERE id = $2 RETURNING id, username, created_at, stealth_mode',
         [uname, req.user!.id],
       );
       const row = rows[0];
@@ -170,7 +182,7 @@ export function accountRoutes(pool: pg.Pool, config: ServerConfig): Router {
         return;
       }
       auditLog('username_changed', { userId: req.user!.id });
-      res.json({ user: { id: row.id, username: row.username, createdAt: row.created_at.toISOString() } });
+      res.json({ user: { id: row.id, username: row.username, createdAt: row.created_at.toISOString(), stealthMode: row.stealth_mode } });
     } catch (err) {
       if ((err as { code?: string }).code === '23505') {
         res.status(409).json({ error: 'username_taken' });

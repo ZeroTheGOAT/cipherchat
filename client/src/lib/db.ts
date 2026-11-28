@@ -25,6 +25,7 @@ export interface LocalMessage {
   sendState: SendState | null;
   /** relay-reported acceptance time, when known */
   acceptedAt: string | null;
+  readAt?: string;
 }
 
 export interface LocalGroupMessage {
@@ -135,9 +136,20 @@ export async function updateSendState(
   const store = (await db()).transaction('messages', 'readwrite').objectStore('messages');
   const existing: LocalMessage | undefined = await store.get([chatId, messageId]);
   if (!existing) return;
-  existing.sendState = sendState;
+  if (existing.sendState !== 'read') existing.sendState = sendState;
   if (acceptedAt !== undefined) existing.acceptedAt = acceptedAt;
   await store.put(existing);
+}
+
+export async function saveReadReceipts(chatId: string, receipts: { messageId: string; readAt: string }[]): Promise<void> {
+  const transaction = (await db()).transaction('messages', 'readwrite');
+  const store = transaction.objectStore('messages');
+  for (const receipt of receipts) {
+    const message: LocalMessage | undefined = await store.get([chatId, receipt.messageId]);
+    if (message?.direction !== 'out' || message.readAt) continue;
+    await store.put({ ...message, sendState: 'read', readAt: receipt.readAt });
+  }
+  await transaction.done;
 }
 
 /* ---------------- group messages & sender keys ---------------- */

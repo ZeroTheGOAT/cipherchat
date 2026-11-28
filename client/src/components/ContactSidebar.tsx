@@ -2,12 +2,11 @@ import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Avatar, AvatarStatusDot } from '@astryxdesign/core/Avatar';
 import { Banner } from '@astryxdesign/core/Banner';
-import { Button } from '@astryxdesign/core/Button';
-import { Divider } from '@astryxdesign/core/Divider';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { Heading } from '@astryxdesign/core/Heading';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { List, ListItem } from '@astryxdesign/core/List';
+import { MoreMenu } from '@astryxdesign/core/MoreMenu';
 import { Tab, TabList } from '@astryxdesign/core/TabList';
 import { Text } from '@astryxdesign/core/Text';
 import { useAppState } from '../state/app.tsx';
@@ -87,6 +86,17 @@ export function ContactSidebar({ isMobile = false }: { isMobile?: boolean }) {
             </Text>
           </VStack>
         </HStack>
+        <InviteButton renderTrigger={(openInvite) => (
+          <MoreMenu
+            label="Chat actions"
+            alignment="end"
+            items={[
+              { label: 'Invite', onClick: openInvite },
+              { label: 'Add contact', onClick: () => setAddOpen(true) },
+              { label: 'Create group', onClick: () => setGroupOpen(true) },
+            ]}
+          />
+        )} />
       </HStack>
 
       {!state.socketConnected && state.chatsLoaded && (
@@ -94,14 +104,6 @@ export function ContactSidebar({ isMobile = false }: { isMobile?: boolean }) {
           <Banner status="warning" title="Reconnecting…" />
         </VStack>
       )}
-
-      <Divider />
-
-      <HStack padding={3} width="100%" gap={2}>
-        <InviteButton label="Invite" width="100%" />
-        <Button variant="secondary" label="Add" onClick={() => setAddOpen(true)} width="100%" />
-        <Button variant="secondary" label="Group" onClick={() => setGroupOpen(true)} width="100%" />
-      </HStack>
 
       <TabList value={tab} onChange={(v) => setTab(v as 'all' | 'chats' | 'groups')} layout="fill" hasDivider>
         <Tab value="all" label="All" />

@@ -13,6 +13,10 @@ export interface User {
   createdAt: string;
 }
 
+export interface SessionUser extends User {
+  stealthMode: boolean;
+}
+
 export interface ChatSummary {
   chatId: string;
   peer: User;
@@ -142,6 +146,7 @@ export interface ServerToClientEvents {
   'chat:read': (payload: { chatId: string; readerId: string; messageIds: string[]; readAt: string }) => void;
   'presence:snapshot': (payload: { onlineUserIds: string[]; lastSeen: Record<string, string> }) => void;
   'presence:update': (payload: { userId: string; online: boolean; lastSeenAt: string | null }) => void;
+  'presence:setting': (payload: { stealthMode: boolean }) => void;
   'typing:update': (payload: { chatId: string; isGroup: boolean; userId: string; username: string; typing: boolean }) => void;
   'group:updated': (payload: { groupId: string }) => void;
   'group:key': (payload: WrappedSenderKey) => void;

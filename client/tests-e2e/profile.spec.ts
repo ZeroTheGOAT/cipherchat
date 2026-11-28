@@ -55,7 +55,7 @@ test('username change updates the app and propagates to contacts', async ({ brow
     await alice.page.getByLabel('Username').fill(renamed);
     await alice.page.getByLabel('Password').fill('password-123');
     await alice.page.getByRole('button', { name: 'Sign in' }).click();
-    await expect(alice.page.getByRole('button', { name: 'Invite', exact: true })).toBeVisible({ timeout: 15_000 });
+    await expect(alice.page.getByRole('button', { name: 'Chat actions' })).toBeVisible({ timeout: 15_000 });
   } finally {
     await alice.context.close();
     await bob.context.close();
@@ -105,7 +105,7 @@ test('password change updates credentials cleanly', async ({ browser }) => {
 
     await user.page.getByLabel('Password').fill('new-password-456');
     await user.page.getByRole('button', { name: 'Sign in' }).click();
-    await expect(user.page.getByRole('button', { name: 'Invite', exact: true })).toBeVisible({ timeout: 15_000 });
+    await expect(user.page.getByRole('button', { name: 'Chat actions' })).toBeVisible({ timeout: 15_000 });
   } finally {
     await user.context.close();
   }

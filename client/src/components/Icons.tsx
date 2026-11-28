@@ -129,3 +129,19 @@ export function CloseIcon(props: IconProps) {
     </svg>
   );
 }
+
+export function ReplyIcon(props: IconProps) {
+  return (
+    <svg {...base} {...props}>
+      <path d="m9 10 5-5m-5 5 5 5m-5-5h8a4 4 0 0 1 4 4v4" />
+    </svg>
+  );
+}
+
+export function TicksIcon({ isRead, ...props }: IconProps & { isRead: boolean }) {
+  return (
+    <svg {...base} {...props}>
+      {isRead ? <path d="M2 12l4 4L16 6M11 16L21 6" /> : <path d="M5 12l4 4L19 6" />}
+    </svg>
+  );
+}
