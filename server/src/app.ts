@@ -62,7 +62,7 @@ export async function createRelayServer(config: ServerConfig): Promise<RunningSe
   app.use(inviteRoutes(db.pool, config));
   app.use(chatRoutes(db.pool, config));
   app.use(messageRoutes(db.pool, config, io));
-  app.use(mediaRoutes(db.pool, config));
+  app.use(mediaRoutes(db.pool, config, io));
   app.use(groupRoutes(db.pool, config, io));
 
   app.get('/api/network-info', requireAuth, (_req, res) => {

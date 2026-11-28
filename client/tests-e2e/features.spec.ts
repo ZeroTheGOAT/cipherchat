@@ -17,6 +17,8 @@ import {
   verifyPair,
 } from './helpers.ts';
 
+test.use({ launchOptions: { args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] } });
+
 test('encrypted media & file sharing encrypts on client and decrypts in peer browser', async ({ browser }) => {
   const alice = await signupProfile(browser, uniqueName('meda'));
   const bob = await signupProfile(browser, uniqueName('medb'));
@@ -54,6 +56,43 @@ test('encrypted media & file sharing encrypts on client and decrypts in peer bro
     } finally {
       await db.end();
     }
+  } finally {
+    await alice.context.close();
+    await bob.context.close();
+  }
+});
+
+test('records, previews, and sends playable audio to a peer', async ({ browser }) => {
+  const alice = await signupProfile(browser, uniqueName('voa'), { permissions: ['microphone'] });
+  const bob = await signupProfile(browser, uniqueName('vob'));
+  try {
+    await createAndAcceptInvite(alice, bob);
+    await verifyPair(alice, bob);
+    await openChat(alice, bob.username);
+    await openChat(bob, alice.username);
+
+    const record = alice.page.getByRole('button', { name: 'Record voice message' });
+    await record.click();
+    await expect(alice.page.getByText('Recording voice message…')).toBeVisible();
+    await alice.page.getByRole('button', { name: 'Cancel recording' }).click();
+    await expect(record).toBeVisible();
+    await expect(alice.page.getByLabel('Audio preview')).toHaveCount(0);
+
+    await record.click();
+    const stop = alice.page.getByRole('button', { name: 'Stop recording' });
+    await expect(stop).toBeEnabled();
+    await alice.page.waitForTimeout(350); // Capture a short sample from the fake microphone.
+    await stop.click();
+    await expect(alice.page.getByLabel('Audio preview')).toBeVisible();
+    await alice.page.getByRole('button', { name: 'Send audio' }).click();
+
+    const audio = bob.page.getByTestId('message-scroll').locator('audio');
+    await expect(audio).toBeVisible();
+    await audio.evaluate((element) => {
+      element.muted = true;
+      return element.play();
+    });
+    await expect.poll(() => audio.evaluate((element) => element.currentTime)).toBeGreaterThan(0);
   } finally {
     await alice.context.close();
     await bob.context.close();
@@ -130,7 +169,12 @@ test('preview and send media on mobile, with full-screen viewing and a photo cou
     };
     const fileInput = alice.page.locator('input[type="file"]');
     const photoPreview = alice.page.getByRole('dialog', { name: 'Preview photo' });
-    await fileInput.setInputFiles(photo);
+    const [photoPicker] = await Promise.all([
+      alice.page.waitForEvent('filechooser'),
+      alice.page.getByRole('button', { name: 'Add photo' }).tap(),
+    ]);
+    await expect(fileInput).toHaveAttribute('accept', 'image/*');
+    await photoPicker.setFiles(photo);
     await expectFullscreen(alice.page, photoPreview);
     await expect(photoPreview).toHaveCSS('background-color', 'rgb(27, 27, 27)');
     await expect(photoPreview.getByRole('img', { name: 'Photo preview' })).toHaveCSS('object-fit', 'contain');
@@ -156,10 +200,14 @@ test('preview and send media on mobile, with full-screen viewing and a photo cou
     await expect(viewer.getByRole('button', { name: /download/i })).toHaveCount(0);
     expect((await bob.context.request.get(viewUrl.replace(/\/view$/, ''))).status()).toBe(404);
     expect((await bob.context.request.post(viewUrl)).status()).toBe(410);
+    expect((await alice.context.request.post(viewUrl)).status()).toBe(404);
+    await expect(alice.page.getByText('Photo viewed')).toBeVisible();
     await expect(viewer).toHaveCount(0, { timeout: 8_000 });
     await bob.page.reload();
-    await expect(bob.page.getByText('View-once photo opened')).toBeVisible();
+    await expect(bob.page.getByText('Photo viewed')).toBeVisible();
     await expect(openPhoto).toHaveCount(0);
+    await alice.page.reload();
+    await expect(alice.page.getByText('Photo viewed')).toBeVisible();
 
     const messageInput = alice.page.getByRole('textbox', { name: 'Message input' });
     await messageInput.fill('Photo caption draft');
@@ -213,7 +261,8 @@ test('preview and send media on mobile, with full-screen viewing and a photo cou
     await expect(video).toBeVisible();
     await video.evaluate(async (element) => { element.muted = true; await element.play(); });
     await expect(videoViewer).toHaveCount(0);
-    await expect(bob.page.getByText('View-once video opened')).toBeVisible();
+    await expect(bob.page.getByText('Video viewed')).toBeVisible();
+    await expect(alice.page.getByText('Video viewed')).toBeVisible();
   } finally {
     await alice.context.close();
     await bob.context.close();

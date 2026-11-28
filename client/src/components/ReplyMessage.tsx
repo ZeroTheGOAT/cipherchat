@@ -1,12 +1,13 @@
 import { useRef, useState, type ReactNode } from 'react';
-import { ChatMessage, ChatMessageBubble, ChatMessageMetadata } from '@astryxdesign/core/Chat';
+import { ChatMessage, ChatMessageBubble } from '@astryxdesign/core/Chat';
+import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Text } from '@astryxdesign/core/Text';
 import { Timestamp } from '@astryxdesign/core/Timestamp';
 import { previewTextForPayload } from '@relayview/shared/payload';
 import type { DisplayMessage } from '../lib/controller.ts';
-import { CloseIcon, TicksIcon } from './Icons.tsx';
+import { CloseIcon } from './Icons.tsx';
 
 export function useReplyDraft() {
   const composerRef = useRef<HTMLDivElement>(null);
@@ -29,11 +30,17 @@ export function ReplyQuote({ message, peerName }: { message?: DisplayMessage; pe
     <VStack
       gap={0}
       width="100%"
-      paddingInlineStart={2}
-      style={{ borderInlineStart: '2px solid currentColor', minWidth: 0 }}
+      paddingBlock={1}
+      paddingInline={2}
+      style={{
+        background: 'var(--color-background-muted)',
+        borderInlineStart: 'var(--spacing-0-5) solid var(--color-text-accent)',
+        borderRadius: 'var(--radius-inner)',
+        minWidth: 0,
+      }}
     >
       {message && author && <Text size="sm" weight="semibold">{author}</Text>}
-      <Text size="sm" display="block" maxLines={1}>{preview}</Text>
+      <Text type="supporting" size="sm" display="block" maxLines={1}>{preview}</Text>
     </VStack>
   );
 }
@@ -82,8 +89,47 @@ export function ReplyMessage({ message, quoted, peerName, name, metadata, onRepl
   const isRead = message.sendState === 'read';
   const isPending = message.sendState === 'sending';
   const isError = message.sendState === 'failed' || message.sendState === 'expired';
+  const isMedia = message.payload?.kind === 'media';
+  const hasQuote = !!message.payload?.replyToId;
   const isRevealingStatus = outgoing && offset < 0;
   const statusWidth = showStatus ? 'min(38%, 9rem)' : isRevealingStatus ? `min(38%, 9rem, ${-offset}px)` : undefined;
+
+  const messageTime = (
+    <HStack
+      as="span"
+      gap={1}
+      align="center"
+      style={{
+        display: 'inline-flex',
+        whiteSpace: 'nowrap',
+        float: isMedia ? undefined : 'inline-end',
+        marginBlockStart: isMedia ? undefined : 'var(--spacing-0-5)',
+        marginInlineStart: isMedia ? 0 : 'var(--spacing-2)',
+        unicodeBidi: 'isolate',
+      }}
+    >
+      <Timestamp value={message.clientSentAt} format="time" size="xsm" hasTooltip={false} />
+      {outgoing && (isPending || isError ? (
+        <Icon icon={isPending ? 'clock' : 'error'} size="sm" color={isError ? 'error' : 'secondary'} label={status} />
+      ) : (
+        <IconButton
+          label={status}
+          aria-expanded={showStatus}
+          variant="ghost"
+          size="sm"
+          style={{ width: 'var(--spacing-5)', height: 'var(--spacing-5)', minWidth: 0, minHeight: 0, padding: 0 }}
+          icon={(
+            <Icon
+              icon={isRead || message.sendState === 'delivered' ? 'checkDouble' : 'check'}
+              size="sm"
+              color={isRead ? 'accent' : 'secondary'}
+            />
+          )}
+          onClick={() => setShowStatus((shown) => !shown)}
+        />
+      ))}
+    </HStack>
+  );
 
   function resetSwipe() {
     start.current = null;
@@ -104,28 +150,16 @@ export function ReplyMessage({ message, quoted, peerName, name, metadata, onRepl
     >
       <ChatMessageBubble
         name={name}
-        metadata={outgoing ? (
-          <HStack gap={2} align="center">
-            {isPending || isError ? (
-              <ChatMessageMetadata status={isPending ? 'sending' : 'error'} />
-            ) : (
-              <IconButton
-                label={status}
-                aria-expanded={showStatus}
-                variant="ghost"
-                size="sm"
-                icon={<TicksIcon isRead={isRead} style={{ color: isRead ? 'var(--color-text-accent)' : undefined }} />}
-                onClick={() => setShowStatus((shown) => !shown)}
-              />
-            )}
-            {metadata}
-          </HStack>
-        ) : (
-          <ChatMessageMetadata timestamp={<Timestamp value={message.clientSentAt} format="time" hasTooltip={false} />} />
-        )}
+        metadata={metadata}
         style={{
           touchAction: 'pan-y pinch-zoom',
-          maxWidth: statusWidth ? 'min(100%, max(80%, 17.5rem))' : undefined,
+          maxWidth: statusWidth ? 'min(100%, 32rem)' : 'min(86%, 32rem)',
+          paddingBlock: 'var(--spacing-2)',
+          paddingInline: 'var(--spacing-3)',
+          gap: 'var(--spacing-1)',
+          borderRadius: 'var(--radius-chat)',
+          borderStartEndRadius: outgoing ? 'var(--radius-inner)' : undefined,
+          borderStartStartRadius: outgoing ? undefined : 'var(--radius-inner)',
           transform: offset > 0 ? `translateX(${offset}px)` : undefined,
         }}
         onPointerDown={(event) => {
@@ -169,12 +203,18 @@ export function ReplyMessage({ message, quoted, peerName, name, metadata, onRepl
         onPointerCancel={resetSwipe}
         onLostPointerCapture={resetSwipe}
       >
-        {message.payload?.replyToId ? (
-          <VStack gap={2}>
-            <ReplyQuote message={quoted} peerName={peerName} />
+        {hasQuote && <ReplyQuote message={quoted} peerName={peerName} />}
+        {isMedia ? (
+          <>
             {children}
-          </VStack>
-        ) : children}
+            <HStack align="center" hAlign="end">{messageTime}</HStack>
+          </>
+        ) : (
+          <Text as="p" type="inherit" color="inherit" style={{ display: 'flow-root', margin: 0, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+            <Text type="inherit" color="inherit" dir="auto">{children}</Text>
+            {messageTime}
+          </Text>
+        )}
       </ChatMessageBubble>
       {statusWidth && (
         <VStack

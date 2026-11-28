@@ -143,6 +143,7 @@ export interface CallControlPayload {
 export interface ServerToClientEvents {
   'message:new': (payload: { envelope: Envelope; acceptedAt: string }) => void;
   'message:status': (payload: RelayStatus) => void;
+  'media:viewed': (payload: { mediaId: string }) => void;
   'chat:read': (payload: { chatId: string; readerId: string; messageIds: string[]; readAt: string }) => void;
   'presence:snapshot': (payload: { onlineUserIds: string[]; lastSeen: Record<string, string> }) => void;
   'presence:update': (payload: { userId: string; online: boolean; lastSeenAt: string | null }) => void;

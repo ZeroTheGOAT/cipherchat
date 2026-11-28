@@ -567,6 +567,27 @@ class Controller {
   /* realtime (Socket.IO)                                            */
   /* -------------------------------------------------------------- */
 
+  watchMediaView(mediaId: string, onViewed: () => void): () => void {
+    const socket = this.socket;
+    let watching = true;
+    const update = async () => {
+      const result = await api.mediaViewStatus(mediaId);
+      if (watching && result.ok && result.data.opened) onViewed();
+    };
+    const handleViewed = (event: Parameters<ServerToClientEvents['media:viewed']>[0]) => {
+      if (event.mediaId === mediaId) onViewed();
+    };
+
+    socket?.on('media:viewed', handleViewed);
+    socket?.on('connect', update);
+    void update();
+    return () => {
+      watching = false;
+      socket?.off('media:viewed', handleViewed);
+      socket?.off('connect', update);
+    };
+  }
+
   private connectSocket(): void {
     if (this.socket) return;
     const socket = io({ path: '/socket.io', transports: ['websocket', 'polling'] });

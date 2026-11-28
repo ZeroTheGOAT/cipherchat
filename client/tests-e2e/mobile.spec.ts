@@ -62,7 +62,7 @@ test('mobile chat scrolls with the composer blurred, follows sends, and supports
     const text = `mobile-${Date.now()}`;
     const history = alice.page.getByTestId('message-scroll');
     const composer = alice.page.getByRole('textbox', { name: 'Message input' });
-    for (let index = 0; index < 12; index++) {
+    for (let index = 0; index < 26; index++) {
       const historyText = `Earlier message ${index}`;
       await sendMessage(alice.page, historyText);
       await expect(history.getByText(historyText, { exact: true })).toBeVisible();
@@ -123,6 +123,16 @@ test('mobile chat scrolls with the composer blurred, follows sends, and supports
     const reply = 'Reply from mobile';
     await sendMessage(bob.page, reply);
     await expect(history.getByRole('article').filter({ hasText: reply })).toContainText(text);
+
+    const longText = 'This message is long enough to wrap across several lines in the phone layout. The time should stay at the end of the bubble.';
+    await sendMessage(bob.page, longText);
+    const wrapped = history.getByRole('article').filter({ hasText: longText });
+    await expect(wrapped.locator('time')).toBeVisible();
+    const timeAtEnd = await wrapped.locator('time').evaluate((element) => {
+      const paragraph = element.closest('p')!;
+      return Math.abs(paragraph.getBoundingClientRect().right - element.getBoundingClientRect().right) < 1;
+    });
+    expect(timeAtEnd).toBe(true);
 
     await alice.page.getByRole('button', { name: /back/i }).click();
     await expect(alice.page.getByRole('button', { name: 'Chat actions' })).toBeVisible();

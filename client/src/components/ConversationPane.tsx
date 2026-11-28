@@ -60,7 +60,9 @@ export function ConversationTranscript({ latest, composer, children }: {
         gap={0}
         style={{ flex: '1 1 0', minHeight: 0, overflowX: 'hidden', overscrollBehaviorY: 'contain' }}
       >
-        <ChatMessageList ref={listRef} style={{ flex: '1 0 auto' }}>{children}</ChatMessageList>
+        <ChatMessageList ref={listRef} gap={2} style={{ flex: '1 0 auto', padding: 'var(--spacing-3)' }}>
+          {children}
+        </ChatMessageList>
       </VStack>
       <VStack
         paddingInline={3}

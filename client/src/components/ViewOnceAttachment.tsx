@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '@astryxdesign/core/Button';
-import { VStack } from '@astryxdesign/core/Layout';
+import { Icon } from '@astryxdesign/core/Icon';
+import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { ProgressBar } from '@astryxdesign/core/ProgressBar';
 import { Text } from '@astryxdesign/core/Text';
 import { type MediaPayload } from '@relayview/shared/payload';
 import { api } from '../lib/api.ts';
+import { controller } from '../lib/controller.ts';
 import { decryptMediaUrl } from '../lib/media-cache.ts';
+import { CameraIcon, VideoIcon } from './Icons.tsx';
 import { fullMediaStyle, MediaFullscreen } from './MediaFullscreen.tsx';
 
 function PhotoTimer({ seconds, startedAt, onExpire }: { seconds: number; startedAt?: number; onExpire: () => void }) {
@@ -46,6 +49,8 @@ export function ViewOnceAttachment({ payload, isOutgoing }: { payload: MediaPayl
   const objectUrl = useRef<string | undefined>(undefined);
   const photoSeconds = typeof payload.viewOnce === 'number' ? payload.viewOnce : undefined;
   const title = photoSeconds ? 'View-once photo' : 'View-once video';
+  const mediaLabel = photoSeconds ? 'Photo' : 'Video';
+  const mediaIcon = <Icon icon={photoSeconds ? CameraIcon : VideoIcon} size="sm" />;
 
   const close = useCallback(() => {
     if (objectUrl.current) URL.revokeObjectURL(objectUrl.current);
@@ -56,19 +61,14 @@ export function ViewOnceAttachment({ payload, isOutgoing }: { payload: MediaPayl
 
   useEffect(() => {
     mounted.current = true;
-    let cancelled = false;
-    if (!isOutgoing) {
-      void api.mediaViewStatus(payload.mediaId).then((result) => {
-        if (!cancelled && result.ok && result.data.opened) setOpened(true);
-      });
-    }
+    const unwatch = controller.watchMediaView(payload.mediaId, () => setOpened(true));
     return () => {
-      cancelled = true;
+      unwatch();
       mounted.current = false;
       if (objectUrl.current) URL.revokeObjectURL(objectUrl.current);
       objectUrl.current = undefined;
     };
-  }, [isOutgoing, payload.mediaId]);
+  }, [payload.mediaId]);
 
   useEffect(() => {
     if (!url) return;
@@ -114,9 +114,21 @@ export function ViewOnceAttachment({ payload, isOutgoing }: { payload: MediaPayl
   return (
     <VStack gap={2} hAlign="start">
       {isOutgoing || opened ? (
-        <Text size="sm">{isOutgoing ? `${title} sent` : `${title} opened`}</Text>
+        <HStack align="center" gap={2} aria-live="polite" style={{ color: 'var(--color-text-secondary)' }}>
+          {opened ? <Icon icon="check" size="sm" /> : mediaIcon}
+          <Text type="supporting" weight="medium">{opened ? `${mediaLabel} viewed` : `${title} sent`}</Text>
+        </HStack>
       ) : (
-        <Button variant="secondary" size="sm" label={`Open ${photoSeconds ? 'photo' : 'video'} once`} isLoading={busy} onClick={() => void open()} />
+        <Button
+          variant="ghost"
+          label={`Open ${mediaLabel.toLowerCase()} once`}
+          aria-haspopup="dialog"
+          icon={mediaIcon}
+          isLoading={busy}
+          onClick={() => void open()}
+        >
+          {title}
+        </Button>
       )}
       {failed && <Text type="supporting" size="sm">Could not display this attachment.</Text>}
       {payload.caption && <Text>{payload.caption}</Text>}

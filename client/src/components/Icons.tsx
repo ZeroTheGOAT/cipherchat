@@ -22,6 +22,23 @@ export function PaperclipIcon(props: IconProps) {
   );
 }
 
+export function CameraIcon(props: IconProps) {
+  return (
+    <svg {...base} {...props}>
+      <path d="M14 4h-4L8 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-4z" />
+      <circle cx="12" cy="13" r="3" />
+    </svg>
+  );
+}
+
+export function SendIcon(props: IconProps) {
+  return (
+    <svg {...base} {...props}>
+      <path d="m3 3 19 9-19 9 4-9zM7 12h15" />
+    </svg>
+  );
+}
+
 export function PhoneIcon(props: IconProps) {
   return (
     <svg {...base} {...props}>
@@ -126,14 +143,6 @@ export function CloseIcon(props: IconProps) {
     <svg {...base} {...props}>
       <line x1="18" y1="6" x2="6" y2="18" />
       <line x1="6" y1="6" x2="18" y2="18" />
-    </svg>
-  );
-}
-
-export function TicksIcon({ isRead, ...props }: IconProps & { isRead: boolean }) {
-  return (
-    <svg {...base} {...props}>
-      {isRead ? <path d="M2 12l4 4L16 6M11 16L21 6" /> : <path d="M5 12l4 4L19 6" />}
     </svg>
   );
 }

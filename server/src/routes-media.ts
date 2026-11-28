@@ -10,12 +10,13 @@ import type pg from 'pg';
 import { requireAuth, type AuthedRequest } from './auth.ts';
 import { getChatIfParticipant } from './routes-chats.ts';
 import { isGroupMember } from './routes-groups.ts';
+import { emitToUser, type Io } from './realtime.ts';
 import { rateLimit } from './security.ts';
 import type { ServerConfig } from './config.ts';
 import { MAX_MEDIA_BYTES } from '@relayview/shared/types';
 import { isUuid, newUuid } from '@relayview/shared/util';
 
-export function mediaRoutes(pool: pg.Pool, config: ServerConfig): Router {
+export function mediaRoutes(pool: pg.Pool, config: ServerConfig, io: Io): Router {
   const r = Router();
   const rawBody = express.raw({
     type: 'application/octet-stream',
@@ -88,7 +89,7 @@ export function mediaRoutes(pool: pg.Pool, config: ServerConfig): Router {
     if (!row) return null;
 
     const userId = req.user!.id;
-    if (row.uploader_id === userId) return row.view_once ? null : row;
+    if (row.uploader_id === userId) return row;
     if (row.chat_id && await getChatIfParticipant(pool, row.chat_id, userId)) return row;
     if (row.group_id && await isGroupMember(pool, row.group_id, userId)) return row;
     return null;
@@ -115,14 +116,19 @@ export function mediaRoutes(pool: pg.Pool, config: ServerConfig): Router {
       res.status(404).json({ error: 'not_found' });
       return;
     }
-    const { rowCount } = await pool.query('SELECT 1 FROM media_views WHERE media_id = $1 AND user_id = $2', [media.id, req.user!.id]);
+    const userId = req.user!.id;
+    const { rowCount } = await pool.query(
+      'SELECT 1 FROM media_views WHERE media_id = $1 AND (user_id = $2 OR $3) LIMIT 1',
+      [media.id, userId, media.uploader_id === userId],
+    );
     res.json({ opened: !!rowCount });
   });
 
   r.post('/api/media/:id/view', requireAuth, async (req: AuthedRequest, res: Response) => {
     const media = await findReadableMedia(req);
+    const userId = req.user!.id;
     res.setHeader('Cache-Control', 'no-store');
-    if (!media?.view_once) {
+    if (!media?.view_once || media.uploader_id === userId) {
       res.status(404).json({ error: 'not_found' });
       return;
     }
@@ -133,12 +139,14 @@ export function mediaRoutes(pool: pg.Pool, config: ServerConfig): Router {
          ON CONFLICT DO NOTHING RETURNING media_id
        )
        SELECT b.ciphertext FROM media_blobs b JOIN claimed c ON c.media_id = b.id`,
-      [media.id, req.user!.id],
+      [media.id, userId],
     );
     if (!rows[0]) {
       res.status(410).json({ error: 'already_opened' });
       return;
     }
+    emitToUser(io, media.uploader_id, 'media:viewed', { mediaId: media.id });
+    emitToUser(io, userId, 'media:viewed', { mediaId: media.id });
     res.type('application/octet-stream').send(rows[0].ciphertext);
   });
 
