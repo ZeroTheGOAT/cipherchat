@@ -86,6 +86,31 @@ export function MicIcon(props: IconProps) {
   );
 }
 
+export function PlayIcon(props: IconProps) {
+  return (
+    <svg {...base} {...props}>
+      <path d="M8 4.5v15l12-7.5z" fill="currentColor" />
+    </svg>
+  );
+}
+
+export function PauseIcon(props: IconProps) {
+  return (
+    <svg {...base} {...props}>
+      <path d="M9 5v14m6-14v14" strokeWidth={3} />
+    </svg>
+  );
+}
+
+export function ViewOnceIcon(props: IconProps) {
+  return (
+    <svg {...base} {...props}>
+      <circle cx="12" cy="12" r="9" strokeDasharray="3 3" />
+      <path d="m10 10 2-2v8" />
+    </svg>
+  );
+}
+
 export function MicOffIcon(props: IconProps) {
   return (
     <svg {...base} {...props}>

@@ -109,10 +109,11 @@ export function mediaRoutes(pool: pg.Pool, config: ServerConfig, io: Io): Router
     res.type('application/octet-stream').set('Cache-Control', 'private, max-age=86400').send(rows[0].ciphertext);
   });
 
-  r.get('/api/media/:id/view', requireAuth, async (req: AuthedRequest, res: Response) => {
+  r.get(['/api/media/:id/view', '/api/media/:id/listen'], requireAuth, async (req: AuthedRequest, res: Response) => {
     const media = await findReadableMedia(req);
+    const listening = /\/listen\/?$/i.test(req.path);
     res.setHeader('Cache-Control', 'no-store');
-    if (!media?.view_once) {
+    if (!media || media.view_once === listening) {
       res.status(404).json({ error: 'not_found' });
       return;
     }
@@ -121,7 +122,27 @@ export function mediaRoutes(pool: pg.Pool, config: ServerConfig, io: Io): Router
       'SELECT 1 FROM media_views WHERE media_id = $1 AND (user_id = $2 OR $3) LIMIT 1',
       [media.id, userId, media.uploader_id === userId],
     );
-    res.json({ opened: !!rowCount });
+    res.json(listening ? { listened: !!rowCount } : { opened: !!rowCount });
+  });
+
+  r.post('/api/media/:id/listen', requireAuth, async (req: AuthedRequest, res: Response) => {
+    const media = await findReadableMedia(req);
+    const userId = req.user!.id;
+    res.setHeader('Cache-Control', 'no-store');
+    if (!media || media.view_once || media.uploader_id === userId) {
+      res.status(404).json({ error: 'not_found' });
+      return;
+    }
+    // View-once claims and playback receipts apply to disjoint sets of media.
+    const { rowCount } = await pool.query(
+      'INSERT INTO media_views (media_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING',
+      [media.id, userId],
+    );
+    if (rowCount) {
+      emitToUser(io, media.uploader_id, 'media:listened', { mediaId: media.id });
+      emitToUser(io, userId, 'media:listened', { mediaId: media.id });
+    }
+    res.json({ listened: true });
   });
 
   r.post('/api/media/:id/view', requireAuth, async (req: AuthedRequest, res: Response) => {

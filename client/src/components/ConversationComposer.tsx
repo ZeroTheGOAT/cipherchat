@@ -9,7 +9,8 @@ import { formatFileSize, mediaCategory, type ViewOnce } from '@relayview/shared/
 import { MAX_MEDIA_BYTES } from '@relayview/shared/types';
 import type { DisplayMessage } from '../lib/controller.ts';
 import { useVoiceRecorder } from '../lib/useVoiceRecorder.ts';
-import { CameraIcon, CloseIcon, MicIcon, PaperclipIcon, SendIcon } from './Icons.tsx';
+import { AudioMessagePlayer } from './AudioMessagePlayer.tsx';
+import { CameraIcon, CloseIcon, MicIcon, PaperclipIcon, SendIcon, ViewOnceIcon } from './Icons.tsx';
 import { MediaSendPreview } from './MediaSendPreview.tsx';
 import { ReplyDraft } from './ReplyMessage.tsx';
 
@@ -22,8 +23,10 @@ function AudioPreview({ file }: { file: File }) {
     return () => URL.revokeObjectURL(objectUrl);
   }, [file]);
 
-  return <audio src={url} controls aria-label="Audio preview" style={{ width: '100%', maxWidth: '18rem' }} />;
+  return url && <AudioMessagePlayer key={url} url={url} />;
 }
+
+const CANCEL_SWIPE_DISTANCE = 64;
 
 export function ConversationComposer({ composerRef, reply, onCancelReply, peerName, onTyping, onSend }: {
   composerRef: React.Ref<HTMLDivElement>;
@@ -31,20 +34,33 @@ export function ConversationComposer({ composerRef, reply, onCancelReply, peerNa
   onCancelReply: () => void;
   peerName?: string;
   onTyping: () => void;
-  onSend: (value: string, replyToId?: string, file?: File, viewOnce?: ViewOnce) => Promise<{ ok: boolean }>;
+  onSend: (value: string, replyToId?: string, file?: File, viewOnce?: ViewOnce, durationSeconds?: number) => Promise<{ ok: boolean }>;
 }) {
   const showToast = useToast();
   const fileInput = useRef<HTMLInputElement>(null);
+  const heldPointer = useRef<{ id: number; startX: number } | null>(null);
+  const heldKey = useRef<string | null>(null);
   const [value, setValue] = useState('');
   const [file, setFile] = useState<File | null>(null);
+  const [audioViewOnce, setAudioViewOnce] = useState(false);
   const [uploading, setUploading] = useState(false);
   const category = file ? mediaCategory(file.type) : undefined;
   const isVisualMedia = category === 'image' || category === 'video';
   const pendingFile = isVisualMedia ? null : file;
-  const recorder = useVoiceRecorder(setFile, (body) => showToast({ body }));
+  const recorder = useVoiceRecorder((recording, durationSeconds) => {
+    const replyToId = reply?.messageId;
+    onCancelReply();
+    void uploadAttachment('', recording, replyToId, undefined, durationSeconds);
+  }, (body) => showToast({ body }));
   const isRecording = recorder.phase !== 'idle';
   const canSend = !!value.trim() || !!pendingFile;
   const sendLabel = pendingFile ? (category === 'audio' ? 'Send audio' : 'Send file') : 'Send message';
+
+  function cancelRecording() {
+    heldPointer.current = null;
+    heldKey.current = null;
+    recorder.cancel();
+  }
 
   function openPicker(accept: string) {
     const input = fileInput.current;
@@ -63,9 +79,14 @@ export function ConversationComposer({ composerRef, reply, onCancelReply, peerNa
       return;
     }
     setFile(null);
+    setAudioViewOnce(false);
+    await uploadAttachment(text, attachment, replyToId, viewOnce);
+  }
+
+  async function uploadAttachment(text: string, attachment: File, replyToId?: string, viewOnce?: ViewOnce, durationSeconds?: number) {
     setUploading(true);
     try {
-      const result = await onSend(text, replyToId, attachment, viewOnce);
+      const result = await onSend(text, replyToId, attachment, viewOnce, durationSeconds);
       if (!result.ok) showToast({ body: 'Could not send attachment.' });
     } catch {
       showToast({ body: 'Could not send attachment.' });
@@ -89,6 +110,7 @@ export function ConversationComposer({ composerRef, reply, onCancelReply, peerNa
             return;
           }
           setFile(picked);
+          setAudioViewOnce(false);
         }}
       />
       <VStack
@@ -107,6 +129,16 @@ export function ConversationComposer({ composerRef, reply, onCancelReply, peerNa
                 <Text type="supporting" size="sm">{formatFileSize(pendingFile.size)}</Text>
               )}
             </VStack>
+            {category === 'audio' && (
+              <IconButton
+                label="Limit audio to one play"
+                tooltip="View once"
+                aria-pressed={audioViewOnce}
+                variant={audioViewOnce ? 'primary' : 'ghost'}
+                icon={<Icon icon={ViewOnceIcon} />}
+                onClick={() => setAudioViewOnce((selected) => !selected)}
+              />
+            )}
             <IconButton label="Remove attachment" variant="ghost" size="md" icon={<CloseIcon />} onClick={() => setFile(null)} />
           </HStack>
         )}
@@ -131,7 +163,7 @@ export function ConversationComposer({ composerRef, reply, onCancelReply, peerNa
                 <Text type="supporting" role="status" style={{ flex: 1 }}>
                   {recorder.phase === 'requesting' ? 'Waiting for microphone…' : recorder.phase === 'finishing' ? 'Preparing audio…' : 'Recording voice message…'}
                 </Text>
-                <IconButton label="Cancel recording" variant="ghost" icon={<CloseIcon />} onClick={recorder.cancel} />
+                <IconButton label="Cancel recording" variant="ghost" icon={<CloseIcon />} onClick={cancelRecording} />
               </>
             ) : (
               <>
@@ -141,7 +173,7 @@ export function ConversationComposer({ composerRef, reply, onCancelReply, peerNa
                     setValue(text);
                     if (text.trim()) onTyping();
                   }}
-                  onSubmit={(text) => void submit(text, pendingFile)}
+                  onSubmit={(text) => void submit(text, pendingFile, audioViewOnce || undefined)}
                   placeholder={pendingFile ? 'Add a caption…' : 'Message'}
                   maxRows={5}
                   isDisabled={uploading}
@@ -165,15 +197,69 @@ export function ConversationComposer({ composerRef, reply, onCancelReply, peerNa
             )}
           </HStack>
           <IconButton
-            label={isRecording ? 'Stop recording' : canSend || uploading ? sendLabel : 'Record voice message'}
+            label={canSend || uploading ? sendLabel : 'Record voice message'}
+            tooltip={!canSend && !isRecording && !uploading ? 'Hold to record, release to send' : undefined}
             variant="primary"
             icon={isRecording ? <Icon icon="stop" /> : canSend || uploading ? <SendIcon /> : <MicIcon />}
-            isLoading={uploading || recorder.phase === 'requesting' || recorder.phase === 'finishing'}
-            style={{ borderRadius: 'var(--radius-full)', width: 'var(--spacing-10)', height: 'var(--spacing-10)', flexShrink: 0 }}
-            onClick={() => {
-              if (isRecording) recorder.stop();
-              else if (canSend) void submit(value, pendingFile);
-              else void recorder.start();
+            isLoading={uploading || recorder.phase === 'finishing'}
+            style={{
+              borderRadius: 'var(--radius-full)',
+              width: 'var(--spacing-10)',
+              height: 'var(--spacing-10)',
+              flexShrink: 0,
+              touchAction: canSend ? undefined : 'none',
+              userSelect: 'none',
+            }}
+            onPointerDown={(event) => {
+              if (canSend || uploading || isRecording || !event.isPrimary || event.button !== 0) return;
+              heldPointer.current = { id: event.pointerId, startX: event.clientX };
+              event.currentTarget.setPointerCapture(event.pointerId);
+              void recorder.start();
+            }}
+            onPointerMove={(event) => {
+              const held = heldPointer.current;
+              if (held?.id === event.pointerId && held.startX - event.clientX >= CANCEL_SWIPE_DISTANCE) cancelRecording();
+            }}
+            onPointerUp={(event) => {
+              if (heldPointer.current?.id !== event.pointerId) return;
+              heldPointer.current = null;
+              recorder.stop();
+            }}
+            onLostPointerCapture={(event) => {
+              if (heldPointer.current?.id === event.pointerId) cancelRecording();
+            }}
+            onPointerCancel={(event) => {
+              if (heldPointer.current?.id === event.pointerId) cancelRecording();
+            }}
+            onContextMenu={(event) => {
+              if (!canSend) event.preventDefault();
+            }}
+            onKeyDown={(event) => {
+              if (isRecording && event.key === 'Escape') {
+                cancelRecording();
+                return;
+              }
+              if (canSend || uploading || (event.key !== ' ' && event.key !== 'Enter')) return;
+              event.preventDefault();
+              if (event.repeat || isRecording) return;
+              heldKey.current = event.key;
+              void recorder.start();
+            }}
+            onKeyUp={(event) => {
+              if (heldKey.current !== event.key) return;
+              event.preventDefault();
+              heldKey.current = null;
+              recorder.stop();
+            }}
+            onBlur={() => {
+              if (heldKey.current) cancelRecording();
+            }}
+            onClick={(event) => {
+              if (canSend) void submit(value, pendingFile, audioViewOnce || undefined);
+              else if (event.detail === 0 && !uploading) {
+                if (isRecording) recorder.stop();
+                else void recorder.start();
+              }
             }}
           />
         </HStack>

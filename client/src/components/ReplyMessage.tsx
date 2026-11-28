@@ -5,7 +5,7 @@ import { IconButton } from '@astryxdesign/core/IconButton';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Text } from '@astryxdesign/core/Text';
 import { Timestamp } from '@astryxdesign/core/Timestamp';
-import { previewTextForPayload } from '@relayview/shared/payload';
+import { mediaCategory, previewTextForPayload } from '@relayview/shared/payload';
 import type { DisplayMessage } from '../lib/controller.ts';
 import { CloseIcon } from './Icons.tsx';
 
@@ -89,7 +89,12 @@ export function ReplyMessage({ message, quoted, peerName, name, metadata, onRepl
   const isRead = message.sendState === 'read';
   const isPending = message.sendState === 'sending';
   const isError = message.sendState === 'failed' || message.sendState === 'expired';
-  const isMedia = message.payload?.kind === 'media';
+  const media = message.payload?.kind === 'media' ? message.payload : undefined;
+  const category = media && mediaCategory(media.mimeType);
+  const isMedia = !!media;
+  const isInlineVisual = !!media && !media.viewOnce && (category === 'image' || category === 'video');
+  const isInlineAudio = category === 'audio' && !media?.viewOnce;
+  const hasInlineTime = !!media?.viewOnce && !media.caption;
   const hasQuote = !!message.payload?.replyToId;
   const isRevealingStatus = outgoing && offset < 0;
   const statusWidth = showStatus ? 'min(38%, 9rem)' : isRevealingStatus ? `min(38%, 9rem, ${-offset}px)` : undefined;
@@ -149,13 +154,15 @@ export function ReplyMessage({ message, quoted, peerName, name, metadata, onRepl
       }}
     >
       <ChatMessageBubble
+        variant={isInlineVisual ? 'ghost' : 'filled'}
+        width={isInlineVisual ? '19rem' : isInlineAudio ? '17.5rem' : undefined}
         name={name}
         metadata={metadata}
         style={{
           touchAction: 'pan-y pinch-zoom',
           maxWidth: statusWidth ? 'min(100%, 32rem)' : 'min(86%, 32rem)',
-          paddingBlock: 'var(--spacing-2)',
-          paddingInline: 'var(--spacing-3)',
+          paddingBlock: isInlineVisual ? 0 : 'var(--spacing-2)',
+          paddingInline: isInlineVisual ? 0 : 'var(--spacing-3)',
           gap: 'var(--spacing-1)',
           borderRadius: 'var(--radius-chat)',
           borderStartEndRadius: outgoing ? 'var(--radius-inner)' : undefined,
@@ -165,7 +172,7 @@ export function ReplyMessage({ message, quoted, peerName, name, metadata, onRepl
         onPointerDown={(event) => {
           completedSwipe.current = false;
           if (!event.isPrimary || event.pointerType === 'mouse') return;
-          if (event.target instanceof Element && event.target.closest('button:not([data-media-preview]), a, audio, video')) return;
+          if (event.target instanceof Element && event.target.closest('button:not([data-media-preview]), a, audio, video, [data-audio-progress]')) return;
           start.current = { id: event.pointerId, x: event.clientX, y: event.clientY };
         }}
         onPointerMove={(event) => {
@@ -204,10 +211,15 @@ export function ReplyMessage({ message, quoted, peerName, name, metadata, onRepl
         onLostPointerCapture={resetSwipe}
       >
         {hasQuote && <ReplyQuote message={quoted} peerName={peerName} />}
-        {isMedia ? (
+        {hasInlineTime ? (
+          <HStack gap={2} align="end">
+            {children}
+            {messageTime}
+          </HStack>
+        ) : isMedia ? (
           <>
             {children}
-            <HStack align="center" hAlign="end">{messageTime}</HStack>
+            <HStack align="center" hAlign="end" paddingInline={isInlineVisual ? 2 : undefined}>{messageTime}</HStack>
           </>
         ) : (
           <Text as="p" type="inherit" color="inherit" style={{ display: 'flow-root', margin: 0, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>

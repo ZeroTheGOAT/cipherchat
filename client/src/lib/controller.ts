@@ -161,6 +161,7 @@ class Controller {
   /** typing debounce timers */
   private typingTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private remoteTypingTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private pendingMediaListens = new Set<string>();
   private callManager: WebRtcCallManager;
 
   constructor() {
@@ -276,6 +277,7 @@ class Controller {
     this.plaintextCache.clear();
     clearDirectionKeyCache();
     clearMediaCache();
+    this.pendingMediaListens = new Set();
     this.state = { ...initialState, phase: 'unauthenticated' };
     this.notify();
   }
@@ -567,25 +569,35 @@ class Controller {
   /* realtime (Socket.IO)                                            */
   /* -------------------------------------------------------------- */
 
-  watchMediaView(mediaId: string, onViewed: () => void): () => void {
+  watchMediaReceipt(mediaId: string, kind: 'view' | 'listen', onReceipt: () => void): () => void {
     const socket = this.socket;
+    const eventName = kind === 'view' ? 'media:viewed' : 'media:listened';
     let watching = true;
     const update = async () => {
-      const result = await api.mediaViewStatus(mediaId);
-      if (watching && result.ok && result.data.opened) onViewed();
+      const result = await (kind === 'view' ? api.mediaViewStatus(mediaId) : api.mediaListenStatus(mediaId));
+      if (!watching || !result.ok) return;
+      if ('opened' in result.data ? result.data.opened : result.data.listened) onReceipt();
     };
-    const handleViewed = (event: Parameters<ServerToClientEvents['media:viewed']>[0]) => {
-      if (event.mediaId === mediaId) onViewed();
+    const handleReceipt = (event: Parameters<ServerToClientEvents[typeof eventName]>[0]) => {
+      if (event.mediaId === mediaId) onReceipt();
     };
 
-    socket?.on('media:viewed', handleViewed);
+    socket?.on(eventName, handleReceipt);
     socket?.on('connect', update);
     void update();
     return () => {
       watching = false;
-      socket?.off('media:viewed', handleViewed);
+      socket?.off(eventName, handleReceipt);
       socket?.off('connect', update);
     };
+  }
+
+  recordMediaListen(mediaId: string): void {
+    const pending = this.pendingMediaListens;
+    pending.add(mediaId);
+    void api.recordMediaListen(mediaId).then((result) => {
+      if (result.ok || (result.status >= 400 && result.status < 500)) pending.delete(mediaId);
+    });
   }
 
   private connectSocket(): void {
@@ -600,6 +612,7 @@ class Controller {
       void this.refreshChats();
       void this.refreshGroups();
       void this.retryUnsent();
+      for (const mediaId of this.pendingMediaListens) this.recordMediaListen(mediaId);
       const activeChat = this.state.chats.find((chat) => chat.summary.chatId === this.activeChatId);
       if (activeChat?.verification === 'verified') void this.syncReadReceipts(activeChat.summary.chatId);
     });
@@ -861,7 +874,7 @@ class Controller {
     return this.sendRawPayload(chatId, replyToId ? encodeTextPayload(text, replyToId) : text);
   }
 
-  async sendMedia(chatId: string, file: File, caption?: string, replyToId?: string, viewOnce?: ViewOnce): Promise<{ ok: boolean; error?: string }> {
+  async sendMedia(chatId: string, file: File, caption?: string, replyToId?: string, viewOnce?: ViewOnce, durationSeconds?: number): Promise<{ ok: boolean; error?: string }> {
     const chat = this.state.chats.find((c) => c.summary.chatId === chatId);
     if (!chat || !this.keys || !this.state.user) return { ok: false, error: 'not_ready' };
     if (chat.verification !== 'verified') return { ok: false, error: 'unverified' };
@@ -884,6 +897,7 @@ class Controller {
       caption: caption?.trim() || undefined,
       replyToId,
       viewOnce,
+      durationSeconds,
     });
 
     return this.sendRawPayload(chatId, payloadJson);
@@ -1221,7 +1235,7 @@ class Controller {
     return this.sendGroupRawPayload(groupId, replyToId ? encodeTextPayload(trimmed, replyToId) : trimmed);
   }
 
-  async sendGroupMedia(groupId: string, file: File, caption?: string, replyToId?: string, viewOnce?: ViewOnce): Promise<{ ok: boolean; error?: string }> {
+  async sendGroupMedia(groupId: string, file: File, caption?: string, replyToId?: string, viewOnce?: ViewOnce, durationSeconds?: number): Promise<{ ok: boolean; error?: string }> {
     const group = this.state.groups.find((g) => g.summary.groupId === groupId);
     if (!group || !this.keys || !this.state.user) return { ok: false, error: 'not_ready' };
     if (file.size === 0) return { ok: false, error: 'empty_file' };
@@ -1243,6 +1257,7 @@ class Controller {
       caption: caption?.trim() || undefined,
       replyToId,
       viewOnce,
+      durationSeconds,
     });
     return this.sendGroupRawPayload(groupId, payloadJson);
   }

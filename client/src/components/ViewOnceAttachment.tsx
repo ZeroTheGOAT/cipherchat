@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Button } from '@astryxdesign/core/Button';
 import { Icon } from '@astryxdesign/core/Icon';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { ProgressBar } from '@astryxdesign/core/ProgressBar';
+import { Spinner } from '@astryxdesign/core/Spinner';
 import { Text } from '@astryxdesign/core/Text';
-import { type MediaPayload } from '@relayview/shared/payload';
+import { mediaCategory, type MediaPayload } from '@relayview/shared/payload';
 import { api } from '../lib/api.ts';
 import { controller } from '../lib/controller.ts';
 import { decryptMediaUrl } from '../lib/media-cache.ts';
-import { CameraIcon, VideoIcon } from './Icons.tsx';
+import { AudioMessagePlayer } from './AudioMessagePlayer.tsx';
+import { ViewOnceIcon } from './Icons.tsx';
 import { fullMediaStyle, MediaFullscreen } from './MediaFullscreen.tsx';
 
 function PhotoTimer({ seconds, startedAt, onExpire }: { seconds: number; startedAt?: number; onExpire: () => void }) {
@@ -48,9 +49,16 @@ export function ViewOnceAttachment({ payload, isOutgoing }: { payload: MediaPayl
   const pending = useRef(false);
   const objectUrl = useRef<string | undefined>(undefined);
   const photoSeconds = typeof payload.viewOnce === 'number' ? payload.viewOnce : undefined;
-  const title = photoSeconds ? 'View-once photo' : 'View-once video';
-  const mediaLabel = photoSeconds ? 'Photo' : 'Video';
-  const mediaIcon = <Icon icon={photoSeconds ? CameraIcon : VideoIcon} size="sm" />;
+  const isAudio = mediaCategory(payload.mimeType) === 'audio';
+  const mediaLabel = photoSeconds ? 'Photo' : isAudio ? 'Audio' : 'Video';
+  const title = `View-once ${mediaLabel.toLowerCase()}`;
+  const indicator = (
+    <>
+      {busy && !opened ? <Spinner size="sm" label="Opening attachment…" /> : <Icon icon={ViewOnceIcon} />}
+      <Text color="inherit" type="inherit" weight="medium">{mediaLabel}</Text>
+    </>
+  );
+  const indicatorColor = opened ? 'var(--color-text-secondary)' : 'var(--color-text-primary)';
 
   const close = useCallback(() => {
     if (objectUrl.current) URL.revokeObjectURL(objectUrl.current);
@@ -61,7 +69,7 @@ export function ViewOnceAttachment({ payload, isOutgoing }: { payload: MediaPayl
 
   useEffect(() => {
     mounted.current = true;
-    const unwatch = controller.watchMediaView(payload.mediaId, () => setOpened(true));
+    const unwatch = controller.watchMediaReceipt(payload.mediaId, 'view', () => setOpened(true));
     return () => {
       unwatch();
       mounted.current = false;
@@ -114,24 +122,40 @@ export function ViewOnceAttachment({ payload, isOutgoing }: { payload: MediaPayl
   return (
     <VStack gap={2} hAlign="start">
       {isOutgoing || opened ? (
-        <HStack align="center" gap={2} aria-live="polite" style={{ color: 'var(--color-text-secondary)' }}>
-          {opened ? <Icon icon="check" size="sm" /> : mediaIcon}
-          <Text type="supporting" weight="medium">{opened ? `${mediaLabel} viewed` : `${title} sent`}</Text>
+        <HStack
+          as="span"
+          role="img"
+          aria-label={`${mediaLabel} · ${opened ? 'Viewed' : 'Available to view once'}`}
+          align="center"
+          gap={1}
+          style={{ color: indicatorColor, minHeight: 'var(--spacing-8)' }}
+        >
+          {indicator}
         </HStack>
       ) : (
-        <Button
-          variant="ghost"
-          label={`Open ${mediaLabel.toLowerCase()} once`}
+        <HStack
+          as="button"
+          aria-label={`Open ${mediaLabel.toLowerCase()} once`}
           aria-haspopup="dialog"
-          icon={mediaIcon}
-          isLoading={busy}
+          aria-busy={busy}
+          aria-disabled={busy}
+          gap={1}
+          align="center"
           onClick={() => void open()}
+          style={{
+            minHeight: 'var(--spacing-8)',
+            border: 0,
+            padding: 0,
+            background: 'transparent',
+            color: indicatorColor,
+            cursor: 'pointer',
+          }}
         >
-          {title}
-        </Button>
+          {indicator}
+        </HStack>
       )}
       {failed && <Text type="supporting" size="sm">Could not display this attachment.</Text>}
-      {payload.caption && <Text>{payload.caption}</Text>}
+      {payload.caption && <Text dir="auto" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{payload.caption}</Text>}
       {url && (
         <MediaFullscreen
           title={title}
@@ -148,6 +172,13 @@ export function ViewOnceAttachment({ payload, isOutgoing }: { payload: MediaPayl
               onLoad={() => setPhotoStartedAt((previous) => previous ?? performance.now())}
               onError={playbackError}
               style={{ ...fullMediaStyle, pointerEvents: 'none' }}
+            />
+          ) : isAudio ? (
+            <AudioMessagePlayer
+              url={url}
+              durationSeconds={payload.durationSeconds}
+              onEnded={close}
+              onError={playbackError}
             />
           ) : (
             <video

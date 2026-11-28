@@ -21,12 +21,13 @@ import type { Envelope } from '@relayview/shared/envelope';
 
 export type ApiResult<T> = { ok: true; data: T } | { ok: false; status: number; error: string };
 
-async function call<T>(path: string, opts: { method?: string; body?: unknown } = {}): Promise<ApiResult<T>> {
+async function call<T>(path: string, opts: { method?: string; body?: unknown; keepalive?: boolean } = {}): Promise<ApiResult<T>> {
   try {
     const res = await fetch(path, {
       method: opts.method ?? 'GET',
       headers: opts.body !== undefined ? { 'content-type': 'application/json' } : undefined,
       body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+      keepalive: opts.keepalive,
     });
     const text = await res.text();
     let json: Record<string, unknown> = {};
@@ -107,6 +108,10 @@ export const api = {
     }
   },
   mediaViewStatus: (mediaId: string) => call<{ opened: boolean }>(`/api/media/${encodeURIComponent(mediaId)}/view`),
+  mediaListenStatus: (mediaId: string) => call<{ listened: boolean }>(`/api/media/${encodeURIComponent(mediaId)}/listen`),
+  recordMediaListen: (mediaId: string) => call<{ listened: boolean }>(
+    `/api/media/${encodeURIComponent(mediaId)}/listen`, { method: 'POST', body: {}, keepalive: true },
+  ),
   downloadMedia: async (mediaId: string, viewOnce = false): Promise<ApiResult<Uint8Array>> => {
     try {
       const path = `/api/media/${encodeURIComponent(mediaId)}`;

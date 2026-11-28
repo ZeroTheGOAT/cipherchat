@@ -2,10 +2,17 @@ import { useEffect, useRef, useState } from 'react';
 import { formatFileSize } from '@relayview/shared/payload';
 import { MAX_MEDIA_BYTES } from '@relayview/shared/types';
 
-type RecordingPhase = 'idle' | 'requesting' | 'recording' | 'finishing';
-type RecordingSession = { recorder?: MediaRecorder; stream?: MediaStream };
+const MIN_RECORDING_MS = 150;
 
-export function useVoiceRecorder(onRecorded: (file: File) => void, onError: (message: string) => void) {
+type RecordingPhase = 'idle' | 'requesting' | 'recording' | 'finishing';
+type RecordingSession = {
+  recorder?: MediaRecorder;
+  stream?: MediaStream;
+  startedAt?: number;
+  durationSeconds?: number;
+};
+
+export function useVoiceRecorder(onRecorded: (file: File, durationSeconds: number) => void, onError: (message: string) => void) {
   const [phase, setPhase] = useState<RecordingPhase>('idle');
   const active = useRef<RecordingSession | null>(null);
 
@@ -64,6 +71,10 @@ export function useVoiceRecorder(onRecorded: (file: File) => void, onError: (mes
       recorder.onstop = () => {
         if (active.current !== session) return;
         cancel();
+        if (session.durationSeconds === undefined) {
+          onError('Microphone recording was interrupted.');
+          return;
+        }
         if (!size) {
           onError('No audio was recorded.');
           return;
@@ -71,9 +82,10 @@ export function useVoiceRecorder(onRecorded: (file: File) => void, onError: (mes
         // Some browsers use a video container label for an audio-only stream.
         const mimeType = (chunks[0]?.type || recorder.mimeType || 'audio/webm').replace(/^video\//, 'audio/');
         const extension = mimeType.split(';')[0]?.split('/')[1] || 'webm';
-        onRecorded(new File(chunks, `Voice message.${extension}`, { type: mimeType }));
+        onRecorded(new File(chunks, `Voice message.${extension}`, { type: mimeType }), session.durationSeconds);
       };
       recorder.start(1000);
+      session.startedAt = performance.now();
       setPhase('recording');
     } catch (error) {
       if (active.current !== session) return;
@@ -85,10 +97,24 @@ export function useVoiceRecorder(onRecorded: (file: File) => void, onError: (mes
   }
 
   function stop() {
-    const recorder = active.current?.recorder;
-    if (recorder?.state !== 'recording') return;
+    const session = active.current;
+    if (!session) return;
+    const { recorder, startedAt } = session;
+    if (!recorder || startedAt === undefined) {
+      cancel();
+      return;
+    }
+    if (recorder.state !== 'recording') return;
+    const elapsed = performance.now() - startedAt;
+    if (elapsed < MIN_RECORDING_MS) {
+      cancel();
+      onError('Hold the microphone button to record, then release to send.');
+      return;
+    }
+    session.durationSeconds = elapsed / 1000;
     setPhase('finishing');
     recorder.stop();
+    session.stream?.getTracks().forEach((track) => track.stop());
   }
 
   return { phase, start, stop, cancel };

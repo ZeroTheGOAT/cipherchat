@@ -117,8 +117,8 @@ export function ChatView({ chatId, isMobile }: { chatId: string; isMobile: boole
                 onCancelReply={cancelReply}
                 peerName={chat.summary.peer.username}
                 onTyping={() => controller.notifyTyping(chatId)}
-                onSend={(value, replyToId, file, viewOnce) => file
-                  ? controller.sendMedia(chatId, file, value, replyToId, viewOnce)
+                onSend={(value, replyToId, file, viewOnce, durationSeconds) => file
+                  ? controller.sendMedia(chatId, file, value, replyToId, viewOnce, durationSeconds)
                   : controller.send(chatId, value, replyToId)}
               />
             }
@@ -144,7 +144,11 @@ export function ChatView({ chatId, isMobile }: { chatId: string; isMobile: boole
                 )}
               >
                 {message.payload?.kind === 'media' ? (
-                  <MediaAttachment payload={message.payload} isOutgoing={message.direction === 'out'} />
+                  <MediaAttachment
+                    payload={message.payload}
+                    isOutgoing={message.direction === 'out'}
+                    senderName={message.direction === 'out' ? state.user?.username ?? 'You' : chat.summary.peer.username}
+                  />
                 ) : (
                   message.plaintext ?? 'Message could not be decrypted'
                 )}

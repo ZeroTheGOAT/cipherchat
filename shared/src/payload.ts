@@ -33,6 +33,7 @@ export interface MediaPayload extends PayloadHeader {
   sha256B64: string;
   caption?: string;
   viewOnce?: ViewOnce;
+  durationSeconds?: number;
 }
 
 export type MessagePayload = TextPayload | MediaPayload;
@@ -71,7 +72,11 @@ export function decodeMessagePayload(raw: string): MessagePayload {
           const category = mediaCategory(parsed['mimeType']);
           const viewOnce = category === 'image'
             ? PHOTO_VIEW_SECONDS.find((seconds) => seconds === parsed['viewOnce'])
-            : category === 'video' && parsed['viewOnce'] === true ? true : undefined;
+            : (category === 'video' || category === 'audio') && parsed['viewOnce'] === true ? true : undefined;
+          const duration = parsed['durationSeconds'];
+          const durationSeconds = category === 'audio' && typeof duration === 'number' && Number.isFinite(duration) && duration > 0
+            ? duration
+            : undefined;
           return {
             __cc: 1,
             kind: 'media',
@@ -85,6 +90,7 @@ export function decodeMessagePayload(raw: string): MessagePayload {
             caption: typeof parsed['caption'] === 'string' ? parsed['caption'] : undefined,
             ...reply,
             ...(viewOnce ? { viewOnce } : {}),
+            ...(durationSeconds ? { durationSeconds } : {}),
           };
         }
       }
@@ -106,9 +112,9 @@ export function mediaCategory(mimeType: string): MediaCategory {
 export function previewTextForPayload(payload: MessagePayload): string {
   if (payload.kind === 'text') return payload.text;
   const cat = mediaCategory(payload.mimeType);
-  if (payload.viewOnce) return cat === 'image' ? 'View-once photo' : 'View-once video';
   const label =
     cat === 'image' ? 'Photo' : cat === 'video' ? 'Video' : cat === 'audio' ? 'Audio' : payload.fileName;
+  if (payload.viewOnce) return label;
   return payload.caption ? `${label}: ${payload.caption}` : label;
 }
 

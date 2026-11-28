@@ -73,8 +73,8 @@ export function GroupChatView({ groupId, isMobile }: { groupId: string; isMobile
             reply={reply}
             onCancelReply={cancelReply}
             onTyping={() => controller.notifyTyping(groupId, true)}
-            onSend={(value, replyToId, file, viewOnce) => file
-              ? controller.sendGroupMedia(groupId, file, value, replyToId, viewOnce)
+            onSend={(value, replyToId, file, viewOnce, durationSeconds) => file
+              ? controller.sendGroupMedia(groupId, file, value, replyToId, viewOnce, durationSeconds)
               : controller.sendGroup(groupId, value, replyToId)}
           />
         }
@@ -92,7 +92,11 @@ export function GroupChatView({ groupId, isMobile }: { groupId: string; isMobile
             name={message.direction === 'in' ? message.senderUsername : undefined}
           >
             {message.payload?.kind === 'media' ? (
-              <MediaAttachment payload={message.payload} isOutgoing={message.direction === 'out'} />
+              <MediaAttachment
+                payload={message.payload}
+                isOutgoing={message.direction === 'out'}
+                senderName={message.direction === 'out' ? state.user?.username ?? 'You' : message.senderUsername ?? 'Unknown'}
+              />
             ) : (
               message.plaintext ?? 'Message could not be decrypted'
             )}

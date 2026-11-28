@@ -1,10 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '@astryxdesign/core/Button';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Spinner } from '@astryxdesign/core/Spinner';
 import { Text } from '@astryxdesign/core/Text';
 import { formatFileSize, mediaCategory, type MediaPayload } from '@relayview/shared/payload';
-import { loadDecryptedMediaUrl } from '../lib/media-cache.ts';
+import { controller } from '../lib/controller.ts';
+import { loadDecryptedMedia, type AudioSummary } from '../lib/media-cache.ts';
+import { AudioMessagePlayer } from './AudioMessagePlayer.tsx';
 import { DownloadIcon, FileIcon } from './Icons.tsx';
 import { fullMediaStyle, MediaFullscreen } from './MediaFullscreen.tsx';
 import { ViewOnceAttachment } from './ViewOnceAttachment.tsx';
@@ -14,29 +16,59 @@ import { ViewOnceAttachment } from './ViewOnceAttachment.tsx';
  * decrypts it in-browser with the per-file AES-GCM-256 key, then renders
  * images, videos, audio, or downloadable files inline.
  */
-export function MediaAttachment({ payload, isOutgoing }: { payload: MediaPayload; isOutgoing: boolean }) {
+export function MediaAttachment({ payload, isOutgoing, senderName }: {
+  payload: MediaPayload;
+  isOutgoing: boolean;
+  senderName: string;
+}) {
   return payload.viewOnce
     ? <ViewOnceAttachment key={payload.mediaId} payload={payload} isOutgoing={isOutgoing} />
-    : <RegularMediaAttachment payload={payload} />;
+    : <RegularMediaAttachment key={payload.mediaId} payload={payload} isOutgoing={isOutgoing} senderName={senderName} />;
 }
 
-function RegularMediaAttachment({ payload }: { payload: MediaPayload }) {
+function RegularMediaAttachment({ payload, isOutgoing, senderName }: {
+  payload: MediaPayload;
+  isOutgoing: boolean;
+  senderName: string;
+}) {
   const [url, setUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [audio, setAudio] = useState<AudioSummary>();
+  const [listened, setListened] = useState(false);
+  const playbackReported = useRef(false);
+  const category = mediaCategory(payload.mimeType);
 
   useEffect(() => {
     let cancelled = false;
     setFailed(false);
-    void loadDecryptedMediaUrl(payload).then((resolved) => {
+    void loadDecryptedMedia(payload).then(async (media) => {
       if (cancelled) return;
-      if (resolved) setUrl(resolved);
-      else setFailed(true);
+      if (!media) {
+        setFailed(true);
+        return;
+      }
+      setUrl(media.url);
+      if (media.audio) {
+        const summary = await media.audio;
+        if (!cancelled) setAudio(summary);
+      }
     });
     return () => {
       cancelled = true;
     };
   }, [payload]);
+
+  useEffect(() => {
+    if (category === 'audio') return controller.watchMediaReceipt(payload.mediaId, 'listen', () => setListened(true));
+  }, [category, payload.mediaId]);
+
+  function recordPlayback() {
+    if (playbackReported.current) return;
+    playbackReported.current = true;
+    setListened(true);
+    controller.recordMediaListen(payload.mediaId);
+  }
 
   function triggerDownload() {
     if (!url) return;
@@ -48,18 +80,18 @@ function RegularMediaAttachment({ payload }: { payload: MediaPayload }) {
     a.remove();
   }
 
-  const category = mediaCategory(payload.mimeType);
+  const isVisual = category === 'image' || category === 'video';
 
   return (
-    <VStack gap={2} hAlign="start" width="100%">
+    <VStack gap={1} hAlign="start" width="100%" style={{ minWidth: 0 }}>
       {failed ? (
-        <Text type="supporting" size="sm">
+        <Text type="supporting" size="sm" style={{ overflowWrap: 'anywhere' }}>
           Could not decrypt attachment ({payload.fileName})
         </Text>
       ) : !url ? (
         <HStack gap={2} align="center" padding={2}>
           <Spinner size="sm" label="Decrypting attachment…" />
-          <Text type="supporting" size="sm">
+          <Text type="supporting" size="sm" display="block" maxLines={1}>
             {payload.fileName}
           </Text>
         </HStack>
@@ -71,15 +103,15 @@ function RegularMediaAttachment({ payload }: { payload: MediaPayload }) {
             aria-haspopup="dialog"
             data-media-preview
             gap={0}
+            width="100%"
             hAlign="center"
             vAlign="center"
             onClick={() => setLightboxOpen(true)}
             style={{
-              maxWidth: '100%',
-              minWidth: 'var(--size-element-md)',
-              minHeight: 'var(--size-element-md)',
               padding: 0,
               border: 0,
+              borderRadius: 'var(--radius-chat)',
+              overflow: 'hidden',
               background: 'transparent',
               cursor: 'zoom-in',
             }}
@@ -89,10 +121,9 @@ function RegularMediaAttachment({ payload }: { payload: MediaPayload }) {
               alt={payload.caption || payload.fileName}
               draggable={false}
               style={{
-                maxWidth: 'min(100%, 17.5rem)',
-                maxHeight: '17.5rem',
-                objectFit: 'contain',
-                borderRadius: 'var(--radius-md)',
+                width: '100%',
+                maxHeight: '20rem',
+                objectFit: 'cover',
                 display: 'block',
               }}
             />
@@ -118,16 +149,21 @@ function RegularMediaAttachment({ payload }: { payload: MediaPayload }) {
           src={url}
           controls
           playsInline
+          preload="metadata"
+          aria-label={payload.caption || payload.fileName}
           style={{
-            maxWidth: '300px',
-            maxHeight: '260px',
+            maxHeight: '20rem',
             width: '100%',
-            borderRadius: 'var(--radius-md, 8px)',
+            borderRadius: 'var(--radius-chat)',
             display: 'block',
           }}
         />
       ) : category === 'audio' ? (
-        <audio src={url} controls style={{ maxWidth: '280px', width: '100%' }} />
+        <AudioMessagePlayer
+          url={url}
+          durationSeconds={audio?.durationSeconds ?? payload.durationSeconds}
+          voice={{ senderName, listened, waveform: audio?.waveform, onPlayback: isOutgoing ? undefined : recordPlayback }}
+        />
       ) : (
         <HStack
           gap={3}
@@ -158,7 +194,18 @@ function RegularMediaAttachment({ payload }: { payload: MediaPayload }) {
           />
         </HStack>
       )}
-      {payload.caption && <Text>{payload.caption}</Text>}
+      {payload.caption && (
+        <Text
+          dir="auto"
+          style={{
+            paddingInline: isVisual ? 'var(--spacing-2)' : undefined,
+            whiteSpace: 'pre-wrap',
+            overflowWrap: 'anywhere',
+          }}
+        >
+          {payload.caption}
+        </Text>
+      )}
     </VStack>
   );
 }

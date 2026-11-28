@@ -749,6 +749,19 @@ describe('encrypted media blobs', () => {
     // Outsider gets 404
     const denied = await fetch(`${base}/api/media/${mediaId}`, { headers: { cookie: outsider.cookie } });
     expect(denied.status).toBe(404);
+
+    const listenPath = `/api/media/${mediaId}/listen`;
+    expect((await api(listenPath, { cookie: alice.cookie })).json).toEqual({ listened: false });
+    expect((await api(listenPath, { cookie: bob.cookie })).json).toEqual({ listened: false });
+    expect((await api(listenPath, { cookie: outsider.cookie })).status).toBe(404);
+    for (const account of [alice, outsider]) {
+      expect((await api(listenPath, { cookie: account.cookie, method: 'POST' })).status).toBe(404);
+    }
+
+    const receipts = await Promise.all([1, 2].map(() => api(listenPath, { cookie: bob.cookie, method: 'POST' })));
+    for (const receipt of receipts) expect(receipt.json).toEqual({ listened: true });
+    expect((await api(listenPath, { cookie: alice.cookie })).json).toEqual({ listened: true });
+    expect((await api(listenPath, { cookie: bob.cookie })).json).toEqual({ listened: true });
   });
 });
 
