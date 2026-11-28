@@ -1,28 +1,11 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { ChatLayoutScrollButton, ChatMessageList, useChatStreamScroll } from '@astryxdesign/core/Chat';
 import { VStack } from '@astryxdesign/core/Layout';
 import type { DisplayMessage } from '../lib/controller.ts';
+import { useVisualViewport } from '../lib/useVisualViewport.ts';
 
 export function ConversationPane({ isMobile, children }: { isMobile: boolean; children: ReactNode }) {
-  const [viewport, setViewport] = useState<{ height: number; top: number }>();
-
-  useLayoutEffect(() => {
-    const visualViewport = window.visualViewport;
-    if (!isMobile || !visualViewport) return;
-    const update = () => {
-      if (visualViewport.scale !== 1) return;
-      const height = visualViewport.height;
-      const top = visualViewport.offsetTop;
-      setViewport((previous) => previous?.height === height && previous.top === top ? previous : { height, top });
-    };
-    update();
-    visualViewport.addEventListener('resize', update);
-    visualViewport.addEventListener('scroll', update);
-    return () => {
-      visualViewport.removeEventListener('resize', update);
-      visualViewport.removeEventListener('scroll', update);
-    };
-  }, [isMobile]);
+  const viewport = useVisualViewport(isMobile);
 
   return (
     <VStack

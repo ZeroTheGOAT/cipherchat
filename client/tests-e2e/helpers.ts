@@ -3,7 +3,7 @@
  * and mutual safety-code verification.
  */
 
-import { expect, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { expect, type Browser, type BrowserContext, type BrowserContextOptions, type Page } from '@playwright/test';
 import pg from 'pg';
 
 export interface Profile {
@@ -17,8 +17,8 @@ export function uniqueName(prefix: string): string {
   return `${prefix}${++counter}_${Math.floor(Math.random() * 1000)}`;
 }
 
-export async function signupProfile(browser: Browser, username: string): Promise<Profile> {
-  const context = await browser.newContext();
+export async function signupProfile(browser: Browser, username: string, options?: BrowserContextOptions): Promise<Profile> {
+  const context = await browser.newContext(options);
   const page = await context.newPage();
   await page.goto('/signup');
   await page.getByLabel('Username').fill(username);

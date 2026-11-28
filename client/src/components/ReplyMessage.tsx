@@ -6,7 +6,7 @@ import { Text } from '@astryxdesign/core/Text';
 import { Timestamp } from '@astryxdesign/core/Timestamp';
 import { previewTextForPayload } from '@relayview/shared/payload';
 import type { DisplayMessage } from '../lib/controller.ts';
-import { CloseIcon, ReplyIcon, TicksIcon } from './Icons.tsx';
+import { CloseIcon, TicksIcon } from './Icons.tsx';
 
 export function useReplyDraft() {
   const composerRef = useRef<HTMLDivElement>(null);
@@ -74,6 +74,7 @@ export function ReplyMessage({ message, quoted, peerName, name, metadata, onRepl
   children: ReactNode;
 }) {
   const start = useRef<{ id: number; x: number; y: number } | null>(null);
+  const completedSwipe = useRef(false);
   const [offset, setOffset] = useState(0);
   const [showStatus, setShowStatus] = useState(false);
   const outgoing = message.direction === 'out';
@@ -81,6 +82,8 @@ export function ReplyMessage({ message, quoted, peerName, name, metadata, onRepl
   const isRead = message.sendState === 'read';
   const isPending = message.sendState === 'sending';
   const isError = message.sendState === 'failed' || message.sendState === 'expired';
+  const isRevealingStatus = outgoing && offset < 0;
+  const statusWidth = showStatus ? 'min(38%, 9rem)' : isRevealingStatus ? `min(38%, 9rem, ${-offset}px)` : undefined;
 
   function resetSwipe() {
     start.current = null;
@@ -88,43 +91,47 @@ export function ReplyMessage({ message, quoted, peerName, name, metadata, onRepl
   }
 
   return (
-    <ChatMessage sender={outgoing ? 'user' : 'assistant'}>
+    <ChatMessage
+      sender={outgoing ? 'user' : 'assistant'}
+      tabIndex={0}
+      aria-keyshortcuts="Shift+Enter"
+      style={{ position: 'relative', paddingRight: statusWidth }}
+      onKeyDown={(event) => {
+        if (event.target !== event.currentTarget || event.key !== 'Enter' || !event.shiftKey) return;
+        event.preventDefault();
+        onReply(message);
+      }}
+    >
       <ChatMessageBubble
         name={name}
-        metadata={
+        metadata={outgoing ? (
           <HStack gap={2} align="center">
-            {outgoing ? (
-              <>
-                {showStatus && (
-                  <HStack gap={1} align="center" role="status" aria-label="Message status">
-                    <Text type="supporting" size="sm">{status}</Text>
-                    {isRead && message.readAt && <Timestamp value={message.readAt} format="relative" isLive hasTooltip={false} />}
-                  </HStack>
-                )}
-                {isPending || isError ? (
-                  <ChatMessageMetadata status={isPending ? 'sending' : 'error'} />
-                ) : (
-                  <IconButton
-                    label={status}
-                    aria-expanded={showStatus}
-                    variant="ghost"
-                    size="sm"
-                    icon={<TicksIcon isRead={isRead} style={{ color: isRead ? 'var(--color-text-accent)' : undefined }} />}
-                    onClick={() => setShowStatus((shown) => !shown)}
-                  />
-                )}
-                {metadata}
-              </>
+            {isPending || isError ? (
+              <ChatMessageMetadata status={isPending ? 'sending' : 'error'} />
             ) : (
-              <ChatMessageMetadata timestamp={<Timestamp value={message.clientSentAt} format="time" hasTooltip={false} />} />
+              <IconButton
+                label={status}
+                aria-expanded={showStatus}
+                variant="ghost"
+                size="sm"
+                icon={<TicksIcon isRead={isRead} style={{ color: isRead ? 'var(--color-text-accent)' : undefined }} />}
+                onClick={() => setShowStatus((shown) => !shown)}
+              />
             )}
-            <IconButton label="Reply" variant="ghost" size="sm" icon={<ReplyIcon />} onClick={() => onReply(message)} />
+            {metadata}
           </HStack>
-        }
-        style={{ touchAction: 'pan-y pinch-zoom', transform: offset ? `translateX(${offset}px)` : undefined }}
+        ) : (
+          <ChatMessageMetadata timestamp={<Timestamp value={message.clientSentAt} format="time" hasTooltip={false} />} />
+        )}
+        style={{
+          touchAction: 'pan-y pinch-zoom',
+          maxWidth: statusWidth ? 'min(100%, max(80%, 17.5rem))' : undefined,
+          transform: offset > 0 ? `translateX(${offset}px)` : undefined,
+        }}
         onPointerDown={(event) => {
+          completedSwipe.current = false;
           if (!event.isPrimary || event.pointerType === 'mouse') return;
-          if (event.target instanceof Element && event.target.closest('button, a, audio, video')) return;
+          if (event.target instanceof Element && event.target.closest('button:not([data-media-preview]), a, audio, video')) return;
           start.current = { id: event.pointerId, x: event.clientX, y: event.clientY };
         }}
         onPointerMove={(event) => {
@@ -133,7 +140,11 @@ export function ReplyMessage({ message, quoted, peerName, name, metadata, onRepl
           const dx = event.clientX - origin.x;
           const dy = Math.abs(event.clientY - origin.y);
           const horizontal = Math.abs(dx) > 8 && Math.abs(dx) > dy * 1.5;
-          setOffset(horizontal && (dx > 0 || outgoing) ? Math.max(-28, Math.min(dx / 2, 28)) : 0);
+          if (!horizontal) {
+            setOffset(0);
+            return;
+          }
+          setOffset(outgoing && dx < 0 ? dx : Math.max(0, Math.min(dx / 2, 28)));
         }}
         onPointerUp={(event) => {
           const origin = start.current;
@@ -141,8 +152,19 @@ export function ReplyMessage({ message, quoted, peerName, name, metadata, onRepl
           const dx = event.clientX - origin.x;
           const dy = Math.abs(event.clientY - origin.y);
           resetSwipe();
-          if (dx >= REPLY_DISTANCE && dx > dy * 1.5) onReply(message);
-          if (outgoing && dx <= -REPLY_DISTANCE && -dx > dy * 1.5) setShowStatus((shown) => !shown);
+          if (Math.abs(dx) < REPLY_DISTANCE || Math.abs(dx) <= dy * 1.5) return;
+          if (dx > 0) {
+            completedSwipe.current = true;
+            onReply(message);
+          } else if (outgoing) {
+            completedSwipe.current = true;
+            setShowStatus((shown) => !shown);
+          }
+        }}
+        onClickCapture={(event) => {
+          if (completedSwipe.current && event.detail > 0 && event.target instanceof Element && event.target.closest('[data-media-preview]')) {
+            event.stopPropagation();
+          }
         }}
         onPointerCancel={resetSwipe}
         onLostPointerCapture={resetSwipe}
@@ -154,6 +176,21 @@ export function ReplyMessage({ message, quoted, peerName, name, metadata, onRepl
           </VStack>
         ) : children}
       </ChatMessageBubble>
+      {statusWidth && (
+        <VStack
+          width={statusWidth}
+          paddingInlineStart={2}
+          gap={0}
+          hAlign="start"
+          role="status"
+          aria-label="Message status"
+          aria-hidden={!showStatus}
+          style={{ position: 'absolute', right: 0, top: 'var(--spacing-3)', overflow: 'hidden', pointerEvents: 'none' }}
+        >
+          <Text type="supporting" size="sm">{status}</Text>
+          {isRead && message.readAt && <Timestamp value={message.readAt} format="relative" isLive hasTooltip={false} />}
+        </VStack>
+      )}
     </ChatMessage>
   );
 }

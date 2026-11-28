@@ -1,31 +1,57 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '@astryxdesign/core/Button';
-import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { VStack } from '@astryxdesign/core/Layout';
+import { ProgressBar } from '@astryxdesign/core/ProgressBar';
 import { Text } from '@astryxdesign/core/Text';
 import { type MediaPayload } from '@relayview/shared/payload';
 import { api } from '../lib/api.ts';
 import { decryptMediaUrl } from '../lib/media-cache.ts';
+import { fullMediaStyle, MediaFullscreen } from './MediaFullscreen.tsx';
+
+function PhotoTimer({ seconds, startedAt, onExpire }: { seconds: number; startedAt?: number; onExpire: () => void }) {
+  const [elapsed, setElapsed] = useState(0);
+
+  useEffect(() => {
+    if (startedAt === undefined) return;
+    const update = () => setElapsed(Math.min(seconds, (performance.now() - startedAt) / 1000));
+    update();
+    const interval = window.setInterval(update, 50);
+    const timeout = window.setTimeout(onExpire, seconds * 1000 - (performance.now() - startedAt));
+    return () => {
+      window.clearInterval(interval);
+      window.clearTimeout(timeout);
+    };
+  }, [onExpire, seconds, startedAt]);
+
+  return (
+    <ProgressBar
+      label="Photo viewing time"
+      isLabelHidden
+      hasValueLabel
+      max={seconds}
+      value={elapsed}
+      formatValueLabel={(value, max) => `${Math.ceil(max - value)}s left`}
+    />
+  );
+}
 
 export function ViewOnceAttachment({ payload, isOutgoing }: { payload: MediaPayload; isOutgoing: boolean }) {
   const [opened, setOpened] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const [url, setUrl] = useState<string>();
-  const [deadline, setDeadline] = useState<number>();
-  const [remaining, setRemaining] = useState<number>();
+  const [photoStartedAt, setPhotoStartedAt] = useState<number>();
   const mounted = useRef(false);
   const pending = useRef(false);
   const objectUrl = useRef<string | undefined>(undefined);
-  const isPhoto = typeof payload.viewOnce === 'number';
-  const title = isPhoto ? 'View-once photo' : 'View-once video';
+  const photoSeconds = typeof payload.viewOnce === 'number' ? payload.viewOnce : undefined;
+  const title = photoSeconds ? 'View-once photo' : 'View-once video';
 
   const close = useCallback(() => {
     if (objectUrl.current) URL.revokeObjectURL(objectUrl.current);
     objectUrl.current = undefined;
     setUrl(undefined);
-    setDeadline(undefined);
-    setRemaining(undefined);
+    setPhotoStartedAt(undefined);
   }, []);
 
   useEffect(() => {
@@ -50,22 +76,6 @@ export function ViewOnceAttachment({ payload, isOutgoing }: { payload: MediaPayl
     document.addEventListener('visibilitychange', hide);
     return () => document.removeEventListener('visibilitychange', hide);
   }, [url, close]);
-
-  useEffect(() => {
-    if (!deadline) return;
-    const update = () => {
-      const seconds = Math.ceil((deadline - Date.now()) / 1000);
-      if (seconds <= 0) close();
-      else setRemaining(seconds);
-    };
-    update();
-    const timeout = window.setTimeout(close, Math.max(0, deadline - Date.now()));
-    const interval = window.setInterval(update, 250);
-    return () => {
-      window.clearTimeout(timeout);
-      window.clearInterval(interval);
-    };
-  }, [deadline, close]);
 
   async function open() {
     if (pending.current || opened) return;
@@ -106,40 +116,41 @@ export function ViewOnceAttachment({ payload, isOutgoing }: { payload: MediaPayl
       {isOutgoing || opened ? (
         <Text size="sm">{isOutgoing ? `${title} sent` : `${title} opened`}</Text>
       ) : (
-        <Button variant="secondary" size="sm" label={`Open ${isPhoto ? 'photo' : 'video'} once`} isLoading={busy} onClick={() => void open()} />
+        <Button variant="secondary" size="sm" label={`Open ${photoSeconds ? 'photo' : 'video'} once`} isLoading={busy} onClick={() => void open()} />
       )}
       {failed && <Text type="supporting" size="sm">Could not display this attachment.</Text>}
       {payload.caption && <Text>{payload.caption}</Text>}
       {url && (
-        <Dialog isOpen onOpenChange={(visible) => { if (!visible) close(); }} width="min(92vw, 820px)">
-          <VStack gap={3} hAlign="center" onContextMenu={(event) => event.preventDefault()}>
-            <DialogHeader title={title} />
-            {remaining !== undefined && <Text size="sm">{remaining} seconds remaining</Text>}
-            {isPhoto ? (
-              <img
-                src={url}
-                alt={payload.caption || 'View-once photo'}
-                draggable={false}
-                onLoad={() => setDeadline(Date.now() + Number(payload.viewOnce) * 1000)}
-                onError={playbackError}
-                style={{ maxWidth: '100%', maxHeight: '65dvh', objectFit: 'contain', pointerEvents: 'none' }}
-              />
-            ) : (
-              <video
-                src={url}
-                controls
-                playsInline
-                controlsList="nodownload nofullscreen noremoteplayback"
-                disablePictureInPicture
-                disableRemotePlayback
-                onEnded={close}
-                onError={playbackError}
-                style={{ maxWidth: '100%', maxHeight: '65dvh' }}
-              />
-            )}
-            <Button variant="secondary" label="Close" onClick={close} />
-          </VStack>
-        </Dialog>
+        <MediaFullscreen
+          title={title}
+          onClose={close}
+          isPrivate
+          progress={photoSeconds && <PhotoTimer seconds={photoSeconds} startedAt={photoStartedAt} onExpire={close} />}
+          footer={payload.caption && <Text maxLines={3} hasTruncateTooltip={false}>{payload.caption}</Text>}
+        >
+          {photoSeconds ? (
+            <img
+              src={url}
+              alt={payload.caption || title}
+              draggable={false}
+              onLoad={() => setPhotoStartedAt((previous) => previous ?? performance.now())}
+              onError={playbackError}
+              style={{ ...fullMediaStyle, pointerEvents: 'none' }}
+            />
+          ) : (
+            <video
+              src={url}
+              controls
+              playsInline
+              controlsList="nodownload nofullscreen noremoteplayback"
+              disablePictureInPicture
+              disableRemotePlayback
+              onEnded={close}
+              onError={playbackError}
+              style={fullMediaStyle}
+            />
+          )}
+        </MediaFullscreen>
       )}
     </VStack>
   );

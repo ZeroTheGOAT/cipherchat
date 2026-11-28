@@ -5,7 +5,7 @@
  *  - Live presence, typing indicators, and encrypted backup export
  */
 
-import { test, expect } from '@playwright/test';
+import { test, expect, devices, type Locator, type Page } from '@playwright/test';
 import {
   chooseChatAction,
   createAndAcceptInvite,
@@ -87,7 +87,7 @@ test('encrypted group chat creates group and delivers E2EE messages via Sender K
       await expect(peer.page.locator('[data-sender]').getByText(secretMsg)).toBeVisible({ timeout: 15_000 });
     }
 
-    await bob.page.getByRole('article').filter({ hasText: secretMsg }).getByRole('button', { name: 'Reply' }).click();
+    await bob.page.getByRole('article').filter({ hasText: secretMsg }).press('Shift+Enter');
     await sendMessage(bob.page, 'Group reply');
     await expect(carol.page.getByRole('article').filter({ hasText: 'Group reply' })).toContainText(secretMsg);
   } finally {
@@ -97,20 +97,46 @@ test('encrypted group chat creates group and delivers E2EE messages via Sender K
   }
 });
 
-test('view-once photos expire on the timer and videos close after playback', async ({ browser }) => {
-  const alice = await signupProfile(browser, uniqueName('ona'));
-  const bob = await signupProfile(browser, uniqueName('onb'));
+async function expectFullscreen(page: Page, dialog: Locator) {
+  const { width, height } = await page.evaluate(() => ({ width: window.innerWidth, height: window.visualViewport!.height }));
+  await expect.poll(async () => {
+    const box = await dialog.boundingBox();
+    return box && [Math.round(box.x), Math.round(box.y), Math.round(box.width), Math.round(box.height)];
+  }).toEqual([0, 0, Math.round(width), Math.round(height)]);
+}
+
+test('preview and send media on mobile, with full-screen viewing and a photo countdown', async ({ browser }) => {
+  const alice = await signupProfile(browser, uniqueName('ona'), devices['Pixel 7']);
+  const bob = await signupProfile(browser, uniqueName('onb'), devices['Pixel 7']);
   try {
     await createAndAcceptInvite(alice, bob);
     await verifyPair(alice, bob);
-    await alice.page.locator('input[type="file"]').setInputFiles({
+    const photoData = await alice.page.evaluate(() => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 300;
+      canvas.height = 480;
+      const drawing = canvas.getContext('2d')!;
+      const gradient = drawing.createLinearGradient(0, 0, canvas.width, canvas.height);
+      gradient.addColorStop(0, 'royalblue');
+      gradient.addColorStop(1, 'darkorange');
+      drawing.fillStyle = gradient;
+      drawing.fillRect(0, 0, canvas.width, canvas.height);
+      return canvas.toDataURL('image/png').split(',')[1]!;
+    });
+    const photo = {
       name: 'private-photo.png',
       mimeType: 'image/png',
-      buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jf2cAAAAASUVORK5CYII=', 'base64'),
-    });
-    await alice.page.getByRole('combobox', { name: 'Media visibility' }).click();
+      buffer: Buffer.from(photoData, 'base64'),
+    };
+    const fileInput = alice.page.locator('input[type="file"]');
+    const photoPreview = alice.page.getByRole('dialog', { name: 'Preview photo' });
+    await fileInput.setInputFiles(photo);
+    await expectFullscreen(alice.page, photoPreview);
+    await expect(photoPreview).toHaveCSS('background-color', 'rgb(27, 27, 27)');
+    await expect(photoPreview.getByRole('img', { name: 'Photo preview' })).toHaveCSS('object-fit', 'contain');
+    await photoPreview.getByRole('combobox', { name: 'Media visibility' }).click();
     await alice.page.getByRole('option', { name: 'View once · 5 seconds' }).click();
-    await alice.page.getByRole('button', { name: 'Send file', exact: true }).click();
+    await photoPreview.getByRole('button', { name: 'Send photo', exact: true }).click();
     await expect(alice.page.getByText('View-once photo sent')).toBeVisible();
 
     const openPhoto = bob.page.getByRole('button', { name: 'Open photo once' });
@@ -118,9 +144,15 @@ test('view-once photos expire on the timer and videos close after playback', asy
     const openedRequest = bob.page.waitForRequest((request) => request.method() === 'POST' && request.url().endsWith('/view'));
     await openPhoto.click();
     const viewUrl = (await openedRequest).url();
-    const viewer = bob.page.locator('dialog[open]');
-    await expect(viewer.getByRole('img', { name: 'View-once photo' })).toBeVisible();
-    await expect(viewer.getByText(/seconds remaining/)).toBeVisible();
+    const viewer = bob.page.getByRole('dialog', { name: 'View-once photo' });
+    await expectFullscreen(bob.page, viewer);
+    await expect(viewer).toHaveCSS('background-color', 'rgb(27, 27, 27)');
+    const viewedPhoto = viewer.getByRole('img', { name: 'View-once photo' });
+    const progress = viewer.getByRole('progressbar', { name: 'Photo viewing time' });
+    await expect(viewedPhoto).toHaveCSS('object-fit', 'contain');
+    await expect(progress).toHaveAttribute('aria-valuemax', '5');
+    await expect.poll(async () => Number(await progress.getAttribute('aria-valuenow'))).toBeGreaterThan(0.25);
+    expect((await progress.boundingBox())!.y).toBeLessThan((await viewedPhoto.boundingBox())!.y);
     await expect(viewer.getByRole('button', { name: /download/i })).toHaveCount(0);
     expect((await bob.context.request.get(viewUrl.replace(/\/view$/, ''))).status()).toBe(404);
     expect((await bob.context.request.post(viewUrl)).status()).toBe(410);
@@ -128,6 +160,24 @@ test('view-once photos expire on the timer and videos close after playback', asy
     await bob.page.reload();
     await expect(bob.page.getByText('View-once photo opened')).toBeVisible();
     await expect(openPhoto).toHaveCount(0);
+
+    const messageInput = alice.page.getByRole('textbox', { name: 'Message input' });
+    await messageInput.fill('Photo caption draft');
+    await fileInput.setInputFiles({ ...photo, name: 'chat-photo.png' });
+    await expect(photoPreview.getByRole('textbox', { name: 'Caption' })).toHaveValue('Photo caption draft');
+    await photoPreview.getByRole('button', { name: 'Close' }).click();
+    await expect(messageInput).toHaveText('Photo caption draft');
+    await expect(bob.page.getByRole('button', { name: 'Open photo: chat-photo.png' })).toHaveCount(0);
+    await fileInput.setInputFiles({ ...photo, name: 'chat-photo.png' });
+    await expect(photoPreview.getByRole('combobox', { name: 'Media visibility' })).toContainText('Keep in chat');
+    await photoPreview.getByRole('button', { name: 'Send photo' }).click();
+    await bob.page.getByRole('button', { name: 'Open photo: chat-photo.png' }).tap();
+    const keptPhoto = bob.page.getByRole('dialog', { name: 'Photo', exact: true });
+    await expectFullscreen(bob.page, keptPhoto);
+    await expect(keptPhoto.getByText('Photo caption draft')).toBeVisible();
+    await expect(keptPhoto.getByRole('button', { name: 'Download' })).toBeVisible();
+    await expect(keptPhoto.getByRole('progressbar')).toHaveCount(0);
+    await keptPhoto.getByRole('button', { name: 'Close' }).tap();
 
     const clip = await alice.page.evaluate(async () => {
       const canvas = document.createElement('canvas');
@@ -149,18 +199,20 @@ test('view-once photos expire on the timer and videos close after playback', asy
       stream.getTracks().forEach((track) => track.stop());
       return [...new Uint8Array(await new Blob(chunks).arrayBuffer())];
     });
-    await alice.page.locator('input[type="file"]').setInputFiles({
+    await fileInput.setInputFiles({
       name: 'private-video.webm', mimeType: 'video/webm', buffer: Buffer.from(clip),
     });
-    await alice.page.getByRole('combobox', { name: 'Media visibility' }).click();
+    const videoPreview = alice.page.getByRole('dialog', { name: 'Preview video' });
+    await videoPreview.getByRole('combobox', { name: 'Media visibility' }).click();
     await alice.page.getByRole('option', { name: 'View once', exact: true }).click();
-    await alice.page.getByRole('button', { name: 'Send file', exact: true }).click();
+    await videoPreview.getByRole('button', { name: 'Send video', exact: true }).click();
     await expect(alice.page.getByText('View-once video sent')).toBeVisible();
     await bob.page.getByRole('button', { name: 'Open video once' }).click();
-    const video = viewer.locator('video');
+    const videoViewer = bob.page.getByRole('dialog', { name: 'View-once video' });
+    const video = videoViewer.locator('video');
     await expect(video).toBeVisible();
     await video.evaluate(async (element) => { element.muted = true; await element.play(); });
-    await expect(viewer).toHaveCount(0);
+    await expect(videoViewer).toHaveCount(0);
     await expect(bob.page.getByText('View-once video opened')).toBeVisible();
   } finally {
     await alice.context.close();

@@ -105,11 +105,18 @@ test('mobile chat scrolls with the composer blurred, follows sends, and supports
     await openChat(bob, alice.username);
     const incoming = bob.page.getByTestId('message-scroll').getByText(text, { exact: true });
     await expect(incoming).toBeInViewport();
+    await expect(bob.page.getByRole('button', { name: 'Reply', exact: true })).toHaveCount(0);
+    await expect(alice.page.getByRole('button', { name: 'Reply', exact: true })).toHaveCount(0);
     await expect(sent.getByRole('button', { name: 'Read', exact: true })).toBeVisible();
     const status = sent.getByRole('status', { name: 'Message status' });
+    const bubble = sent.getByText(text, { exact: true });
     await expect(status).toHaveCount(0);
-    await swipe(alice.page, sent.getByText(text, { exact: true }), -80, 0);
+    await swipe(alice.page, bubble, -80, 0);
     await expect(status).toContainText(/Read.*(ago|now)/i);
+    const revealedStatus = (await status.boundingBox())!;
+    const movedBubble = (await bubble.boundingBox())!;
+    expect(revealedStatus.x).toBeGreaterThanOrEqual(movedBubble.x + movedBubble.width - 1);
+    expect(revealedStatus.y).toBeLessThan(movedBubble.y + movedBubble.height);
 
     await swipe(bob.page, incoming, 80, 0);
     await expect(bob.page.getByRole('group', { name: 'Replying to message' })).toContainText(text);

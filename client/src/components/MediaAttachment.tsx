@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react';
 import { Button } from '@astryxdesign/core/Button';
-import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Spinner } from '@astryxdesign/core/Spinner';
 import { Text } from '@astryxdesign/core/Text';
 import { formatFileSize, mediaCategory, type MediaPayload } from '@relayview/shared/payload';
 import { loadDecryptedMediaUrl } from '../lib/media-cache.ts';
 import { DownloadIcon, FileIcon } from './Icons.tsx';
+import { fullMediaStyle, MediaFullscreen } from './MediaFullscreen.tsx';
 import { ViewOnceAttachment } from './ViewOnceAttachment.tsx';
 
 /**
@@ -65,40 +65,53 @@ function RegularMediaAttachment({ payload }: { payload: MediaPayload }) {
         </HStack>
       ) : category === 'image' ? (
         <>
-          <img
-            src={url}
-            alt={payload.caption || payload.fileName}
+          <VStack
+            as="button"
+            aria-label={`Open photo: ${payload.fileName}`}
+            aria-haspopup="dialog"
+            data-media-preview
+            gap={0}
+            hAlign="center"
+            vAlign="center"
             onClick={() => setLightboxOpen(true)}
             style={{
-              maxWidth: '280px',
-              maxHeight: '280px',
-              width: '100%',
-              objectFit: 'cover',
-              borderRadius: 'var(--radius-md, 8px)',
-              cursor: 'pointer',
-              display: 'block',
+              maxWidth: '100%',
+              minWidth: 'var(--size-element-md)',
+              minHeight: 'var(--size-element-md)',
+              padding: 0,
+              border: 0,
+              background: 'transparent',
+              cursor: 'zoom-in',
             }}
-          />
-          <Dialog isOpen={lightboxOpen} onOpenChange={setLightboxOpen} width="min(92vw, 820px)">
-            <VStack gap={3} hAlign="center">
-              <DialogHeader title={payload.fileName} />
+          >
+            <img
+              src={url}
+              alt={payload.caption || payload.fileName}
+              draggable={false}
+              style={{
+                maxWidth: 'min(100%, 17.5rem)',
+                maxHeight: '17.5rem',
+                objectFit: 'contain',
+                borderRadius: 'var(--radius-md)',
+                display: 'block',
+              }}
+            />
+          </VStack>
+          {lightboxOpen && (
+            <MediaFullscreen
+              title="Photo"
+              onClose={() => setLightboxOpen(false)}
+              actions={<Button variant="ghost" label="Download" icon={<DownloadIcon />} onClick={triggerDownload} />}
+              footer={payload.caption && <Text maxLines={3} hasTruncateTooltip={false}>{payload.caption}</Text>}
+            >
               <img
                 src={url}
                 alt={payload.caption || payload.fileName}
-                style={{
-                  maxWidth: '100%',
-                  maxHeight: '65dvh',
-                  objectFit: 'contain',
-                  borderRadius: 'var(--radius-md, 8px)',
-                }}
+                draggable={false}
+                style={fullMediaStyle}
               />
-              {payload.caption && <Text>{payload.caption}</Text>}
-              <HStack gap={2} justify="end" width="100%">
-                <Button variant="secondary" label="Close" onClick={() => setLightboxOpen(false)} />
-                <Button variant="primary" label="Download" onClick={triggerDownload} />
-              </HStack>
-            </VStack>
-          </Dialog>
+            </MediaFullscreen>
+          )}
         </>
       ) : category === 'video' ? (
         <video

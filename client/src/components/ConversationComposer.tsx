@@ -1,15 +1,15 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { Button } from '@astryxdesign/core/Button';
 import { ChatComposer } from '@astryxdesign/core/Chat';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
-import { Selector } from '@astryxdesign/core/Selector';
 import { Text } from '@astryxdesign/core/Text';
 import { useToast } from '@astryxdesign/core/Toast';
-import { formatFileSize, mediaCategory, PHOTO_VIEW_SECONDS, type ViewOnce } from '@relayview/shared/payload';
+import { formatFileSize, mediaCategory, type ViewOnce } from '@relayview/shared/payload';
 import { MAX_MEDIA_BYTES } from '@relayview/shared/types';
 import type { DisplayMessage } from '../lib/controller.ts';
 import { CloseIcon, PaperclipIcon } from './Icons.tsx';
+import { MediaSendPreview } from './MediaSendPreview.tsx';
 import { ReplyDraft } from './ReplyMessage.tsx';
 
 export function ConversationComposer({ composerRef, reply, onCancelReply, peerName, onTyping, onSend }: {
@@ -24,35 +24,24 @@ export function ConversationComposer({ composerRef, reply, onCancelReply, peerNa
   const fileInput = useRef<HTMLInputElement>(null);
   const [value, setValue] = useState('');
   const [file, setFile] = useState<File | null>(null);
-  const [imageUrl, setImageUrl] = useState<string>();
-  const [viewOnce, setViewOnce] = useState<ViewOnce>();
   const [uploading, setUploading] = useState(false);
   const category = file ? mediaCategory(file.type) : undefined;
+  const isVisualMedia = category === 'image' || category === 'video';
+  const pendingFile = isVisualMedia ? null : file;
 
-  useEffect(() => {
-    if (!file || !file.type.startsWith('image/')) {
-      setImageUrl(undefined);
-      return;
-    }
-    const url = URL.createObjectURL(file);
-    setImageUrl(url);
-    return () => URL.revokeObjectURL(url);
-  }, [file]);
-
-  async function submit(text: string) {
-    if (uploading || (!file && !text.trim())) return;
+  async function submit(text: string, attachment: File | null, viewOnce?: ViewOnce) {
+    if (uploading || (!attachment && !text.trim())) return;
     const replyToId = reply?.messageId;
     setValue('');
     onCancelReply();
-    if (!file) {
+    if (!attachment) {
       await onSend(text, replyToId);
       return;
     }
     setFile(null);
-    setViewOnce(undefined);
     setUploading(true);
     try {
-      const result = await onSend(text, replyToId, file, viewOnce);
+      const result = await onSend(text, replyToId, attachment, viewOnce);
       if (!result.ok) showToast({ body: 'Could not send attachment.' });
     } catch {
       showToast({ body: 'Could not send attachment.' });
@@ -76,7 +65,6 @@ export function ConversationComposer({ composerRef, reply, onCancelReply, peerNa
             return;
           }
           setFile(picked);
-          setViewOnce(undefined);
         }}
       />
       <ChatComposer
@@ -86,47 +74,21 @@ export function ConversationComposer({ composerRef, reply, onCancelReply, peerNa
           setValue(text);
           if (text.trim()) onTyping();
         }}
-        onSubmit={(text) => void submit(text)}
-        placeholder={file ? 'Add a caption…' : 'Message'}
+        onSubmit={(text) => void submit(text, pendingFile)}
+        placeholder={pendingFile ? 'Add a caption…' : 'Message'}
         isDisabled={uploading}
-        drawer={file || reply ? (
+        drawer={pendingFile || reply ? (
           <VStack gap={2} width="100%">
             {reply && <ReplyDraft message={reply} peerName={peerName} onCancel={onCancelReply} />}
-            {file && (
-              <VStack gap={2} padding={2} width="100%">
-                <HStack gap={2} align="center" width="100%">
-                  {imageUrl && (
-                    <img src={imageUrl} alt="" style={{ width: '2.5rem', height: '2.5rem', objectFit: 'cover', borderRadius: 'var(--radius-sm)' }} />
-                  )}
-                  <VStack gap={0} style={{ flex: 1, minWidth: 0 }}>
-                    <Text size="sm" display="block" maxLines={1}>{file.name}</Text>
-                    <Text type="supporting" size="sm">{formatFileSize(file.size)}</Text>
-                  </VStack>
-                  <Button variant="primary" size="sm" label="Send file" onClick={() => void submit(value)} />
-                  <IconButton
-                    label="Remove attachment"
-                    variant="ghost"
-                    size="sm"
-                    icon={<CloseIcon />}
-                    onClick={() => { setFile(null); setViewOnce(undefined); }}
-                  />
-                </HStack>
-                {(category === 'image' || category === 'video') && (
-                  <Selector
-                    label="Media visibility"
-                    isLabelHidden
-                    size="sm"
-                    value={String(viewOnce ?? 'keep')}
-                    options={[
-                      { value: 'keep', label: 'Keep in chat' },
-                      ...(category === 'image' ? PHOTO_VIEW_SECONDS.map((seconds) => ({
-                        value: String(seconds), label: `View once · ${seconds} seconds`,
-                      })) : [{ value: 'true', label: 'View once' }]),
-                    ]}
-                    onChange={(next) => setViewOnce(next === 'true' ? true : PHOTO_VIEW_SECONDS.find((seconds) => String(seconds) === next))}
-                  />
-                )}
-              </VStack>
+            {pendingFile && (
+              <HStack gap={2} align="center" padding={2} width="100%">
+                <VStack gap={0} style={{ flex: 1, minWidth: 0 }}>
+                  <Text size="sm" display="block" maxLines={1}>{pendingFile.name}</Text>
+                  <Text type="supporting" size="sm">{formatFileSize(pendingFile.size)}</Text>
+                </VStack>
+                <Button variant="primary" size="sm" label="Send file" onClick={() => void submit(value, pendingFile)} />
+                <IconButton label="Remove attachment" variant="ghost" size="sm" icon={<CloseIcon />} onClick={() => setFile(null)} />
+              </HStack>
             )}
           </VStack>
         ) : undefined}
@@ -140,6 +102,15 @@ export function ConversationComposer({ composerRef, reply, onCancelReply, peerNa
           />
         )}
       />
+      {file && isVisualMedia && (
+        <MediaSendPreview
+          file={file}
+          isPhoto={category === 'image'}
+          initialCaption={value}
+          onClose={() => setFile(null)}
+          onSend={(caption, viewOnce) => void submit(caption, file, viewOnce)}
+        />
+      )}
     </>
   );
 }
