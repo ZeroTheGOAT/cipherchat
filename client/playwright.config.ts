@@ -1,10 +1,9 @@
 import { defineConfig } from '@playwright/test';
 
 /**
- * E2E strategy: build the client once (fast), then boot the REAL server
- * in production mode — same-origin static serving, embedded Postgres,
- * sockets — exactly what the viva deployment looks like. Tests drive two
- * isolated browser contexts as the two browser profiles.
+ * Build the client once and start the relay in production mode with
+ * same-origin static files, embedded PostgreSQL, and Socket.IO. Tests use
+ * isolated browser contexts for separate accounts.
  */
 export default defineConfig({
   testDir: './tests-e2e',

@@ -21,7 +21,7 @@ test.describe.configure({ mode: 'serial' });
 
 let alice: Profile;
 let bob: Profile;
-const PHRASE = `distinctive-viva-phrase-${Date.now()}`;
+const PHRASE = `offline-relay-message-${Date.now()}`;
 
 test.beforeAll(async ({ browser }) => {
   alice = await signupProfile(browser, uniqueName('alice'));

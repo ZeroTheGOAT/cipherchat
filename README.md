@@ -1,54 +1,152 @@
 # CipherChat
 
-A production-grade, browser-based, end-to-end encrypted messaging web application—supporting 1-to-1 chats, encrypted media & file sharing, E2EE group chats, WebRTC voice/video calls, encrypted backups with recovery keys, and self-hosted LAN operation. No phone number required.
+CipherChat is a self-hosted messaging app with end-to-end encrypted direct and
+group chats, encrypted file sharing and chat exports, and WebRTC voice and video
+calls. Accounts use a username and password. The relay stores queued ciphertext,
+and Relay View shows senders when a message is delivered or expires.
 
-See `docs/PROJECT_REPORT.md` for the full final-year project report and `docs/crypto-format.md` for the cryptographic wire format specification.
+## Set up a new Windows laptop
 
-## Key Features
+On 64-bit Windows, open PowerShell in the folder where you want to put
+CipherChat. The block below uses
+[WinGet](https://learn.microsoft.com/en-us/windows/package-manager/winget/)
+to install Git, x64 Node.js LTS with npm, and the Microsoft Visual C++ runtime
+used by the bundled PostgreSQL. It skips tools that are already installed and
+a compatible Visual C++ runtime. Windows may ask you to approve the installers.
+If `winget` is missing, install or update
+[App Installer](https://apps.microsoft.com/detail/9nblggh4nns1) and reopen
+PowerShell first.
 
-- **Username-only accounts** — no phone number, no SIM-swap risk, no public directory
-- **Browser-native E2EE** — non-extractable P-256 ECDH + ECDSA keys generated in Web Crypto and stored in IndexedDB; mandatory 30-digit safety-code verification with key-change suspension
-- **Encrypted media & file sharing** — photos (inline preview + lightbox), videos, audio, and any document up to 25 MiB encrypted client-side with a random per-file AES-GCM-256 key and SHA-256 integrity hash
-- **End-to-end encrypted group chats** — Sender Keys wrapped pairwise via ECDH + HKDF; the server never sees plaintext or unwrapped group keys
-- **WebRTC voice & video calls** — direct peer-to-peer DTLS-SRTP encrypted audio/video calls with Socket.IO signaling
-- **Real-app experience** — live online/offline presence, typing indicators, sent/delivered/read receipts, offline message queueing (7-day TTL with atomic ack & expiry), scannable QR invite links, and responsive mobile + desktop layout
-- **Encrypted chat backups** — export & restore local chats using a user-held 160-bit recovery key (PBKDF2-SHA256 + AES-GCM-256)
-- **Self-hostable & LAN-ready** — zero external PostgreSQL install (embedded PostgreSQL 19 built in), binds `0.0.0.0` with automatic LAN IP detection and offline QR sharing
+```powershell
+& {
+    if (Test-Path -LiteralPath 'cipherchat') {
+        throw 'A cipherchat folder already exists here. Use the existing checkout instructions below or choose another folder.'
+    }
 
-## Quick Start
+    if (-not (Get-Command git.exe -ErrorAction SilentlyContinue)) {
+        winget install --id Git.Git --exact --source winget --accept-package-agreements --accept-source-agreements
+        if ($LASTEXITCODE -ne 0) { throw 'Git installation failed.' }
+    }
 
-Requirements: **Node.js 20+ only.** No PostgreSQL install and no Docker required.
+    if (-not (Get-Command node.exe -ErrorAction SilentlyContinue) -or
+        -not (Get-Command npm.cmd -ErrorAction SilentlyContinue)) {
+        winget install --id OpenJS.NodeJS.LTS --exact --source winget --architecture x64 --installer-type wix --accept-package-agreements --accept-source-agreements
+        if ($LASTEXITCODE -ne 0) { throw 'Node.js installation failed.' }
+    }
 
-```bash
-npm install   # installs shared, server, and client workspaces
-npm run dev   # starts embedded Postgres (5499), relay (3001), and web app (5173)
+    $vcRuntime = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64' -ErrorAction SilentlyContinue
+    if ($vcRuntime.Installed -ne 1 -or [version]($vcRuntime.Version -replace '^v', '') -lt [version]'14.44.35230') {
+        winget install --id 'Microsoft.VCRedist.2015+.x64' --exact --source winget --accept-package-agreements --accept-source-agreements
+        if ($LASTEXITCODE -ne 0) { throw 'Visual C++ runtime installation failed.' }
+    }
+
+    $env:Path = @(
+        $env:Path
+        [Environment]::GetEnvironmentVariable('Path', 'Machine')
+        [Environment]::GetEnvironmentVariable('Path', 'User')
+    ) -join ';'
+
+    if ((node.exe -p process.arch) -ne 'x64') {
+        throw 'CipherChat on Windows requires x64 Node.js.'
+    }
+
+    git.exe clone https://github.com/ZeroTheGOAT/cipherchat.git
+    if ($LASTEXITCODE -ne 0) { throw 'Could not clone CipherChat.' }
+    Set-Location -LiteralPath 'cipherchat' -ErrorAction Stop
+
+    npm.cmd ci --include=dev
+    if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed.' }
+    npm.cmd run build
+    if ($LASTEXITCODE -ne 0) { throw 'The client build failed.' }
+
+    $previousNodeEnv = $env:NODE_ENV
+    try {
+        $env:NODE_ENV = 'production'
+        npm.cmd run start --workspace @relayview/server
+    } finally {
+        $env:NODE_ENV = $previousNodeEnv
+    }
+}
 ```
 
-Open `http://localhost:5173` in two browser profiles (e.g. normal + incognito window):
+Open [http://localhost:3001](http://localhost:3001) once the relay is listening.
+Leave PowerShell open while using the app and press **Ctrl+C** to stop it.
+CipherChat starts embedded PostgreSQL and runs migrations automatically. A
+separate PostgreSQL installation and Docker are unnecessary.
 
-1. Sign up as two accounts (username + password, no phone number)
-2. Click **Invite** to generate a single-use link & QR code (or click **Add** and enter their exact username)
-3. Open the conversation, compare the identical 30-digit safety code, and click **Mark as verified**
-4. Send encrypted messages, attach photos/videos/files, start a voice/video call, or click **Group** to create an E2EE group chat
+## Run from an existing checkout
 
-### Database Inspection (Viva Proof)
+Use [Node.js](https://nodejs.org/en/download/) 22.13 or later in the 22.x line,
+24.x, or 26+. On Windows, use the x64 build of Node.js and the
+[x64 Visual C++ runtime](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/).
+Run the commands from the repository root.
 
-While messages or files are stored on the server, connect any PostgreSQL client to `localhost:5499` (user `relayview`, password `relayview-local-dev`, database `postgres`) and inspect `queue_messages`, `media_blobs`, `group_sender_keys`, and `group_queue_messages`: only ciphertext and wrapped keys are stored—never plaintext.
+**PowerShell**
 
-## Tests & Verification
-
-```bash
-npm test          # 20 shared crypto unit tests + 27 server integration tests
-npm run test:e2e  # 18 Playwright multi-browser E2E tests (requires `npx playwright install chromium` once)
-npm run typecheck # TypeScript checks across shared, server, and client
-npm run build     # Production Vite bundle (served by server when NODE_ENV=production)
+```powershell
+& {
+    npm.cmd ci --include=dev
+    if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed.' }
+    npm.cmd run build
+    if ($LASTEXITCODE -ne 0) { throw 'The client build failed.' }
+    cmd.exe /d /c "set NODE_ENV=production&& npm.cmd run start --workspace @relayview/server"
+}
 ```
 
-## Repository Layout
+**macOS or Linux**
 
+```sh
+npm ci --include=dev &&
+  npm run build &&
+  NODE_ENV=production npm run start --workspace @relayview/server
 ```
-shared/   Isomorphic Web Crypto, message envelopes, media/group/backup crypto, shared API types
-server/   Express + Socket.IO relay, embedded PostgreSQL 19, media blobs, groups, WebRTC signaling
-client/   React 19 + Vite + Astryx design system web app
-docs/     Final-year project report (PROJECT_REPORT.md) and cryptographic specification (crypto-format.md)
+
+The relay serves the built web client and the API on
+[http://localhost:3001](http://localhost:3001). For development with hot reload,
+run `npm run dev` in a separate terminal and open
+[http://localhost:5173](http://localhost:5173). In PowerShell, use `npm.cmd` if
+your execution policy blocks `npm.ps1`.
+
+## Storage and network access
+
+| Setting | Default |
+| --- | --- |
+| `PORT` | `3001` for the app and relay API |
+| `PGPORT` | `5499` for embedded PostgreSQL |
+| `PG_DATA_DIR` | `server/.pg-data/` for persistent relay data |
+| `QUEUE_TTL_HOURS` | `168` hours for queued messages |
+
+The relay listens on all network interfaces. Use the localhost URL for local
+testing. For access from another device, serve the app over HTTPS with a
+reverse proxy that forwards Socket.IO WebSocket connections. The browser needs a
+secure context for cryptographic operations and production session cookies.
+
+The database holds accounts, queue metadata, and ciphertext. Browser IndexedDB
+holds the account's identity keys and locally saved messages. Encrypted chat
+exports require their recovery key and omit the browser's identity keys.
+See the [direct-message protocol](docs/crypto-format.md) for the wire format
+and security limitations.
+
+## Verify the setup
+
+Open the app in two browser profiles and create a separate account in each.
+Use **Invite** or add the other account by its exact username. Compare the safety
+code in both profiles, mark the contact verified, and send a message.
+
+```sh
+npm run typecheck
+npm test
+npx playwright install chromium
+npm run test:e2e
 ```
+
+The browser tests build the client and start a separate relay and database.
+
+## Repository layout
+
+| Directory | Contents |
+| --- | --- |
+| `client/` | React web app and Playwright tests |
+| `server/` | Express relay, Socket.IO events, PostgreSQL migrations |
+| `shared/` | Cryptography, message envelopes, and shared API types |
+| `docs/` | Protocol documentation |

@@ -2,7 +2,7 @@
   "name": "relayview",
   "version": "0.1.0",
   "private": true,
-  "description": "Relay View — encrypted browser chat with per-message relay status visibility (final-year project)",
+  "description": "CipherChat is a self-hosted, end-to-end encrypted messaging app with per-message relay status.",
   "type": "module",
   "workspaces": [
     "shared",
@@ -23,6 +23,6 @@
     "typescript": "5.9.3"
   },
   "engines": {
-    "node": ">=20.0.0"
+    "node": "^22.13.0 || ^24.0.0 || >=26.0.0"
   }
 }

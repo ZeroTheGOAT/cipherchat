@@ -1,10 +1,10 @@
 node_modules/
 dist/
 .pg-data/
+.pg-e2e/
+.pg-test/
 *.log
 .env
 .env.local
 playwright-report/
 test-results/
-
-.pg-boot-test/

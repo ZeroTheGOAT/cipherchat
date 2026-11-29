@@ -1,9 +1,10 @@
-# Relay View — Cryptographic Implementation Note
+# CipherChat direct-message protocol
 
-This is the exact specification of the v1 message format referenced by the
-project brief. The same code (`shared/src/envelope.ts`, `shared/src/crypto.ts`)
-produces these bytes on both clients; the relay validates structure but can
-never decrypt.
+This document specifies the v1 direct-message format implemented in
+[`shared/src/envelope.ts`](../shared/src/envelope.ts) and
+[`shared/src/crypto.ts`](../shared/src/crypto.ts). The relay validates the
+envelope structure and stores the ciphertext. The communicating clients hold
+the decryption keys.
 
 ## 1. Account keys
 
@@ -115,14 +116,14 @@ belongs to the conversation. Retries reuse the identical `(messageId,
 envelope)` pair and are deduplicated by the relay; conflicting reuse of a
 message id is rejected with 409.
 
-## 4. Documented limitations (for the report threat model)
+## 4. Security limitations
 
 - **No forward secrecy.** Static ECDH means compromise of an account's
   private key exposes the conversation history protected by it. X3DH +
   Double Ratchet is future work (see Signal specification references).
-- **Key continuity.** If either side re-keys (new browser profile), prior
-  ciphertexts become undecryptable and contacts must re-verify. This is a
-  deliberate MVP simplification — no backups or multi-device support.
+- **Key continuity.** Contacts must re-verify after a key change. Decrypting
+  prior direct-message ciphertext requires the previous identity keys.
+  Encrypted chat exports omit those keys.
 - **Endpoint trust.** A server that can change the JavaScript can change
   how the browser handles readable content; browser E2EE inherits this.
 - **Erasure honesty.** Relay View reports the live queue. Removal from the
