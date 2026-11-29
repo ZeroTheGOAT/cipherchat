@@ -132,6 +132,9 @@ ensure_os_packages() {
 # account named postgres when one exists. A normal user account does not need it.
 ensure_postgres_os_user() {
   [[ "$(id -u)" -eq 0 ]] || return 0
+  if [[ "$ROOT" == /root || "$ROOT" == /root/* ]]; then
+    die "/root is private, so embedded PostgreSQL cannot run there when the installer is root. Run the installer as a normal user, or choose a folder outside /root."
+  fi
   if id -u postgres >/dev/null 2>&1; then
     return 0
   fi
