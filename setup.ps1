@@ -183,22 +183,37 @@ function Test-VcRedistReady {
   }
 }
 
+function Install-VcRedistQuiet {
+  $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+  if (-not $isAdmin) { return $false }
+  $exe = Join-Path $env:TEMP 'cipherchat-vc_redist.x64.exe'
+  Write-Host 'CipherChat: installing the x64 Microsoft Visual C++ runtime. Embedded PostgreSQL needs it.'
+  Invoke-WebRequest -Uri 'https://aka.ms/vs/17/release/vc_redist.x64.exe' -OutFile $exe -UseBasicParsing
+  $proc = Start-Process -FilePath $exe -ArgumentList '/install', '/quiet', '/norestart' -Wait -PassThru
+  $code = $proc.ExitCode
+  if ($code -eq 0 -or $code -eq 1638 -or $code -eq 3010) { return (Test-VcRedistReady) }
+  return $false
+}
+
 if (-not (Test-VcRedistReady)) {
-  $winget = Get-Command winget.exe -ErrorAction SilentlyContinue
-  if ($winget) {
-    Write-Host 'CipherChat: installing the x64 Microsoft Visual C++ runtime. Embedded PostgreSQL needs it. Windows may ask you to approve the installer.'
-    & winget.exe install --id 'Microsoft.VCRedist.2015+.x64' --exact --source winget --accept-package-agreements --accept-source-agreements
-    if ($LASTEXITCODE -ne 0) { throw 'Visual C++ runtime installation failed.' }
-    if (-not (Test-VcRedistReady)) {
-      throw 'The Visual C++ runtime still looks missing. Open a new terminal and run setup.bat again.'
+  $installed = $false
+  try { $installed = Install-VcRedistQuiet } catch { $installed = $false }
+  if (-not $installed) {
+    $winget = Get-Command winget.exe -ErrorAction SilentlyContinue
+    if ($winget) {
+      Write-Host 'CipherChat: installing the x64 Microsoft Visual C++ runtime with winget.'
+      & winget.exe install --id 'Microsoft.VCRedist.2015+.x64' --exact --source winget --accept-package-agreements --accept-source-agreements --disable-interactivity
+      if ($LASTEXITCODE -eq 0 -and (Test-VcRedistReady)) { $installed = $true }
     }
-  } else {
+  }
+  if (-not $installed) {
     throw @"
-CipherChat: the x64 Microsoft Visual C++ runtime is missing or older than 14.44. Embedded PostgreSQL needs it.
-Install it, then run setup.bat again:
-  winget install --id Microsoft.VCRedist.2015+.x64
-Or download the x64 installer from https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/
-If winget is missing, install or update App Installer from https://apps.microsoft.com/detail/9nblggh4nns1
+CipherChat: the x64 Microsoft Visual C++ runtime is missing or older than 14.44. Embedded PostgreSQL needs it, and installing it needs an administrator.
+Open PowerShell as Administrator and run:
+  irm https://raw.githubusercontent.com/ZeroTheGOAT/cipherchat/main/install.ps1 | iex
+Or install the runtime quietly:
+  Invoke-WebRequest -Uri https://aka.ms/vs/17/release/vc_redist.x64.exe -OutFile `$env:TEMP\vc_redist.x64.exe
+  Start-Process `$env:TEMP\vc_redist.x64.exe -ArgumentList '/install','/quiet','/norestart' -Wait
 "@
   }
 }

@@ -19,6 +19,115 @@ die() {
   exit 1
 }
 
+pkg_manager() {
+  if command -v apt-get >/dev/null 2>&1; then echo apt
+  elif command -v dnf >/dev/null 2>&1; then echo dnf
+  elif command -v yum >/dev/null 2>&1; then echo yum
+  elif command -v pacman >/dev/null 2>&1; then echo pacman
+  elif command -v zypper >/dev/null 2>&1; then echo zypper
+  elif command -v apk >/dev/null 2>&1; then echo apk
+  else return 1
+  fi
+}
+
+distro_pkg() {
+  local manager=$1 logical=$2
+  case "${manager}:${logical}" in
+    apt:stdcpp) echo libstdc++6 ;;
+    dnf:stdcpp | yum:stdcpp | apk:stdcpp) echo libstdc++ ;;
+    pacman:stdcpp) echo gcc-libs ;;
+    zypper:stdcpp) echo libstdc++6 ;;
+    *:ca) echo ca-certificates ;;
+    *) echo "$logical" ;;
+  esac
+}
+
+can_elevate() {
+  [[ "$(id -u)" -eq 0 ]] && return 0
+  command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1
+}
+
+as_root() {
+  if [[ "$(id -u)" -eq 0 ]]; then
+    "$@"
+  else
+    sudo -n "$@"
+  fi
+}
+
+libstdcpp_ok() {
+  [[ "$(uname -s)" != "Linux" ]] && return 0
+  shopt -s nullglob
+  local matches=(/usr/lib/libstdc++.so.6 /usr/lib64/libstdc++.so.6 /lib/libstdc++.so.6 /lib64/libstdc++.so.6 /usr/lib/*/libstdc++.so.6 /lib/*/libstdc++.so.6)
+  shopt -u nullglob
+  [[ ${#matches[@]} -gt 0 ]] && return 0
+  command -v ldconfig >/dev/null 2>&1 && ldconfig -p 2>/dev/null | grep -q 'libstdc++\.so\.6'
+}
+
+ca_certs_ok() {
+  [[ "$(uname -s)" == "Darwin" ]] && return 0
+  [[ -s /etc/ssl/certs/ca-certificates.crt || -s /etc/pki/tls/certs/ca-bundle.crt || -s /etc/ssl/cert.pem ]]
+}
+
+missing_os_pieces() {
+  MISSING_OS=()
+  if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
+    MISSING_OS+=(curl)
+  fi
+  command -v tar >/dev/null 2>&1 || MISSING_OS+=(tar)
+  command -v gzip >/dev/null 2>&1 || MISSING_OS+=(gzip)
+  if ! command -v sha256sum >/dev/null 2>&1 && ! command -v shasum >/dev/null 2>&1 && ! command -v openssl >/dev/null 2>&1; then
+    MISSING_OS+=(coreutils)
+  fi
+  ca_certs_ok || MISSING_OS+=(ca)
+  libstdcpp_ok || MISSING_OS+=(stdcpp)
+}
+
+ensure_os_packages() {
+  missing_os_pieces
+  [[ ${#MISSING_OS[@]} -eq 0 ]] && return 0
+  local manager=""
+  manager="$(pkg_manager || true)"
+  local -a pkgs=()
+  local item
+  if [[ -n "$manager" ]]; then
+    for item in "${MISSING_OS[@]}"; do
+      pkgs+=("$(distro_pkg "$manager" "$item")")
+    done
+  fi
+  if [[ -z "$manager" ]] || ! can_elevate; then
+    echo "CipherChat: this computer is missing: ${MISSING_OS[*]}" >&2
+    if [[ -n "$manager" ]]; then
+      case "$manager" in
+        apt) echo "CipherChat: run: sudo apt-get update && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y ${pkgs[*]}" >&2 ;;
+        dnf) echo "CipherChat: run: sudo dnf install -y ${pkgs[*]}" >&2 ;;
+        yum) echo "CipherChat: run: sudo yum install -y ${pkgs[*]}" >&2 ;;
+        pacman) echo "CipherChat: run: sudo pacman -Sy --noconfirm ${pkgs[*]}" >&2 ;;
+        zypper) echo "CipherChat: run: sudo zypper --non-interactive install ${pkgs[*]}" >&2 ;;
+        apk) echo "CipherChat: run: sudo apk add ${pkgs[*]}" >&2 ;;
+      esac
+      echo "CipherChat: an administrator password is required. Then run this command again." >&2
+    else
+      echo "CipherChat: install those packages with the system package manager, then run this command again. macOS already includes curl, tar, gzip, and shasum." >&2
+    fi
+    exit 1
+  fi
+  echo "CipherChat: installing required packages: ${pkgs[*]}"
+  case "$manager" in
+    apt)
+      as_root apt-get update
+      as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${pkgs[@]}"
+      ;;
+    dnf) as_root dnf install -y "${pkgs[@]}" ;;
+    yum) as_root yum install -y "${pkgs[@]}" ;;
+    pacman) as_root pacman -Sy --noconfirm "${pkgs[@]}" ;;
+    zypper) as_root zypper --non-interactive install "${pkgs[@]}" ;;
+    apk) as_root apk add --no-cache "${pkgs[@]}" ;;
+  esac
+  missing_os_pieces
+  [[ ${#MISSING_OS[@]} -eq 0 ]] || die "these are still missing after the package install: ${MISSING_OS[*]}"
+}
+
 version_ge() {
   # True when $1 >= $2. Compares up to three numeric dot-separated fields.
   local a=${1#v} b=${2#v}
@@ -500,6 +609,7 @@ start_server() {
 main() {
   cd "$ROOT"
   trap cleanup EXIT INT TERM HUP
+  ensure_os_packages
   echo "CipherChat: setting up ${ROOT}"
   [[ -f "$ROOT/package-lock.json" ]] || die "package-lock.json is missing, so npm ci cannot run."
 
