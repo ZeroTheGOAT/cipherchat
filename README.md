@@ -5,7 +5,35 @@ group chats, encrypted file sharing and chat exports, and WebRTC voice and video
 calls. Accounts use a username and password. The relay stores queued ciphertext,
 and Relay View shows senders when a message is delivered or expires.
 
-## Set up a new Windows laptop
+## Set up CipherChat
+
+Git is required for the clone. The setup script checks Node.js and npm. When they are missing, or when Node is not 22.13+ in the 22 line, 24.x, or 26+, it downloads the official Node.js 22 LTS build into your home folder and checks it against `SHASUMS256.txt` from nodejs.org. An existing suitable Node.js install is left as it is. The script then runs `npm ci --include=dev`, builds the web client, and starts the relay with `NODE_ENV=production`. Leave the window open while you use CipherChat, and press **Ctrl+C** to stop it. Running the script again skips the download, install, and build when they are already current.
+
+CipherChat starts embedded PostgreSQL and runs migrations automatically. A separate PostgreSQL installation and Docker are unnecessary. The script uses `PORT` (default `3001`) and `PGPORT` (default `5499`). Set `CIPHERCHAT_NO_BROWSER=1` to skip opening a browser.
+
+**macOS or Linux** (bash):
+
+```sh
+git clone https://github.com/ZeroTheGOAT/cipherchat.git && cd cipherchat && ./setup.sh
+```
+
+**Windows Command Prompt:**
+
+```bat
+git clone https://github.com/ZeroTheGOAT/cipherchat.git && cd cipherchat && setup.bat
+```
+
+**Windows PowerShell** (including Windows PowerShell 5.1):
+
+```powershell
+git clone https://github.com/ZeroTheGOAT/cipherchat.git; if ($?) { Set-Location cipherchat; .\setup.bat }
+```
+
+Open [http://127.0.0.1:3001](http://127.0.0.1:3001) if a browser does not open. If `curl` or `wget`, `tar`, or `gzip` is missing on macOS or Linux, the script names the package to install and stops. On Windows it also checks for the x64 Visual C++ runtime that the bundled PostgreSQL needs, and installs it with WinGet when that is available.
+
+## Manual setup
+
+### Set up a new Windows laptop
 
 On 64-bit Windows, open PowerShell in the folder where you want to put
 CipherChat. The block below uses
@@ -74,7 +102,7 @@ Leave PowerShell open while using the app and press **Ctrl+C** to stop it.
 CipherChat starts embedded PostgreSQL and runs migrations automatically. A
 separate PostgreSQL installation and Docker are unnecessary.
 
-## Run from an existing checkout
+### Run from an existing checkout
 
 Use [Node.js](https://nodejs.org/en/download/) 22.13 or later in the 22.x line,
 24.x, or 26+. On Windows, use the x64 build of Node.js and the
