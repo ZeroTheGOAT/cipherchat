@@ -7,29 +7,39 @@ and Relay View shows senders when a message is delivered or expires.
 
 ## Set up CipherChat
 
-Git is required for the clone. The setup script checks Node.js and npm. When they are missing, or when Node is not 22.13+ in the 22 line, 24.x, or 26+, it downloads the official Node.js 22 LTS build into your home folder and checks it against `SHASUMS256.txt` from nodejs.org. An existing suitable Node.js install is left as it is. The script then runs `npm ci --include=dev`, builds the web client, and starts the relay with `NODE_ENV=production`. Leave the window open while you use CipherChat, and press **Ctrl+C** to stop it. Running the script again skips the download, install, and build when they are already current.
+Git is not required. Run one command in the folder where CipherChat should live. It creates `cipherchat`, or `cipherchat-2`, `cipherchat-3`, and so on when that name is already taken, prints the folder it used, and does not change an existing folder. It downloads Node.js 22 when the copy on PATH is missing or not 22.13+ in the 22 line, 24.x, or 26+, checking the file against `SHASUMS256.txt` from nodejs.org. A suitable Node.js install is left as it is. The script then runs `npm ci --include=dev`, builds the web client, and starts the relay with `NODE_ENV=production`.
 
-CipherChat starts embedded PostgreSQL and runs migrations automatically. A separate PostgreSQL installation and Docker are unnecessary. The script uses `PORT` (default `3001`) and `PGPORT` (default `5499`). Set `CIPHERCHAT_NO_BROWSER=1` to skip opening a browser.
+Leave the window open while you use CipherChat, and press **Ctrl+C** to stop it. Running `setup.sh` or `setup.bat` again inside that folder skips the download, install, and build when they are already current. CipherChat starts embedded PostgreSQL and runs migrations automatically. A separate PostgreSQL installation and Docker are unnecessary. The script uses `PORT` (default `3001`) and `PGPORT` (default `5499`). Set `CIPHERCHAT_NO_BROWSER=1` to skip opening a browser.
 
-**macOS or Linux** (bash):
+**macOS or Linux** (bash, curl or wget):
 
 ```sh
-git clone https://github.com/ZeroTheGOAT/cipherchat.git && cd cipherchat && ./setup.sh
+bash -c 'set -euo pipefail; if command -v curl >/dev/null 2>&1; then curl -fsSL https://raw.githubusercontent.com/ZeroTheGOAT/cipherchat/main/install.sh; elif command -v wget >/dev/null 2>&1; then wget -qO- https://raw.githubusercontent.com/ZeroTheGOAT/cipherchat/main/install.sh; else echo "CipherChat: install curl or wget, then run this command again." >&2; exit 1; fi' | bash
 ```
 
-**Windows Command Prompt:**
-
-```bat
-git clone https://github.com/ZeroTheGOAT/cipherchat.git && cd cipherchat && setup.bat
-```
-
-**Windows PowerShell** (including Windows PowerShell 5.1):
+**Windows** (PowerShell 5.1 or newer):
 
 ```powershell
-git clone https://github.com/ZeroTheGOAT/cipherchat.git; if ($?) { Set-Location cipherchat; .\setup.bat }
+irm https://raw.githubusercontent.com/ZeroTheGOAT/cipherchat/main/install.ps1 | iex
 ```
 
-Open [http://127.0.0.1:3001](http://127.0.0.1:3001) if a browser does not open. If `curl` or `wget`, `tar`, or `gzip` is missing on macOS or Linux, the script names the package to install and stops. On Windows it also checks for the x64 Visual C++ runtime that the bundled PostgreSQL needs, and installs it with WinGet when that is available.
+Open [http://127.0.0.1:3001](http://127.0.0.1:3001) if a browser does not open. On Linux the script installs missing download tools, CA certificates, and `libstdc++` when it can do so without asking for a password. When an administrator is required, it prints the exact `sudo` command and stops. On Windows it installs the x64 Visual C++ runtime quietly when PowerShell is already running as Administrator. Otherwise it prints the administrator command.
+
+### If Git is already installed
+
+These commands also create a new `cipherchat`, `cipherchat-2`, `cipherchat-3`, … folder in the current directory.
+
+**macOS or Linux**
+
+```sh
+bash -c 'd=cipherchat; n=2; while [ -e "$d" ]; do d="cipherchat-$n"; n=$((n+1)); done; git clone https://github.com/ZeroTheGOAT/cipherchat.git "$d" && printf "CipherChat: installed in %s\n" "$PWD/$d" && cd "$d" && exec ./setup.sh'
+```
+
+**Windows PowerShell**
+
+```powershell
+$d='cipherchat'; $n=2; while (Test-Path -LiteralPath $d) { $d="cipherchat-$n"; $n++ }; git clone https://github.com/ZeroTheGOAT/cipherchat.git $d; if ($LASTEXITCODE -eq 0) { Write-Host "CipherChat: installed in $((Resolve-Path -LiteralPath $d).Path)"; Set-Location -LiteralPath $d; .\setup.bat }
+```
 
 ## Manual setup
 
@@ -47,8 +57,12 @@ PowerShell first.
 
 ```powershell
 & {
-    if (Test-Path -LiteralPath 'cipherchat') {
-        throw 'A cipherchat folder already exists here. Use the existing checkout instructions below or choose another folder.'
+    $dest = 'cipherchat'
+    $n = 2
+    while (Test-Path -LiteralPath $dest) {
+        $dest = "cipherchat-$n"
+        $n++
+        if ($n -gt 1000) { throw 'cipherchat through cipherchat-1000 already exist in this folder.' }
     }
 
     if (-not (Get-Command git.exe -ErrorAction SilentlyContinue)) {
@@ -78,9 +92,10 @@ PowerShell first.
         throw 'CipherChat on Windows requires x64 Node.js.'
     }
 
-    git.exe clone https://github.com/ZeroTheGOAT/cipherchat.git
+    git.exe clone https://github.com/ZeroTheGOAT/cipherchat.git $dest
     if ($LASTEXITCODE -ne 0) { throw 'Could not clone CipherChat.' }
-    Set-Location -LiteralPath 'cipherchat' -ErrorAction Stop
+    Write-Host "CipherChat: installed in $((Resolve-Path -LiteralPath $dest).Path)"
+    Set-Location -LiteralPath $dest -ErrorAction Stop
 
     npm.cmd ci --include=dev
     if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed.' }

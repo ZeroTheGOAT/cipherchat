@@ -1,3 +1,5 @@
 setup.sh text eol=lf
 setup.ps1 text eol=lf
 setup.bat text eol=crlf
+install.sh text eol=lf
+install.ps1 text eol=lf
