@@ -128,6 +128,32 @@ ensure_os_packages() {
   [[ ${#MISSING_OS[@]} -eq 0 ]] || die "these are still missing after the package install: ${MISSING_OS[*]}"
 }
 
+# Postgres refuses to run as root. embedded-postgres can switch to an OS
+# account named postgres when one exists. A normal user account does not need it.
+ensure_postgres_os_user() {
+  [[ "$(id -u)" -eq 0 ]] || return 0
+  if id -u postgres >/dev/null 2>&1; then
+    return 0
+  fi
+  echo "CipherChat: creating a postgres system account so embedded PostgreSQL can start when the installer runs as root."
+  if ! id -g postgres >/dev/null 2>&1; then
+    if command -v groupadd >/dev/null 2>&1; then
+      groupadd --system postgres 2>/dev/null || groupadd postgres
+    else
+      die "groupadd is missing, so the postgres account cannot be created. Install the passwd package (sudo apt-get install passwd) and run this command again."
+    fi
+  fi
+  local shell="/usr/sbin/nologin"
+  [[ -x "$shell" ]] || shell="/bin/false"
+  if command -v useradd >/dev/null 2>&1; then
+    useradd --system --gid postgres --home-dir /nonexistent --no-create-home --shell "$shell" postgres 2>/dev/null \
+      || useradd -g postgres -M -s "$shell" postgres
+  else
+    die "useradd is missing, so the postgres account cannot be created. Install the passwd package (sudo apt-get install passwd) and run this command again."
+  fi
+  id -u postgres >/dev/null 2>&1 || die "could not create the postgres system account."
+}
+
 version_ge() {
   # True when $1 >= $2. Compares up to three numeric dot-separated fields.
   local a=${1#v} b=${2#v}
@@ -610,6 +636,7 @@ main() {
   cd "$ROOT"
   trap cleanup EXIT INT TERM HUP
   ensure_os_packages
+  ensure_postgres_os_user
   echo "CipherChat: setting up ${ROOT}"
   [[ -f "$ROOT/package-lock.json" ]] || die "package-lock.json is missing, so npm ci cannot run."
 
@@ -662,6 +689,10 @@ main() {
   export NODE_ENV=production
   export PORT="$port"
   export PGPORT="$pgport"
+  if [[ "$(id -u)" -eq 0 ]]; then
+    mkdir -p "$ROOT/server/.pg-data"
+    chown "postgres:$(id -gn postgres)" "$ROOT/server/.pg-data"
+  fi
   start_server
   wait_until_ready "$port" "$SERVER_PID"
   echo "CipherChat: running at ${url}"
