@@ -12,6 +12,7 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { previewTextForPayload } from '@relayview/shared/payload';
 import { controller, useAppState, useGroup } from '../state/app.tsx';
 import { getChatThemeSpec } from '../lib/preferences.ts';
+import { useChatWallpaper, wallpaperStyle } from '../lib/wallpapers.ts';
 import {
   ChevronDownIcon,
   ChevronUpIcon,
@@ -84,7 +85,9 @@ export function GroupChatView({ groupId, isMobile }: { groupId: string; isMobile
       ? `${typingUsers.join(', ')} typing…`
       : `${group.summary.members.length} members`;
   const currentTheme = state.chatThemes[groupId] ?? 'default';
-  const themeStyle = getChatThemeSpec(currentTheme).style;
+  const wallpaper = useChatWallpaper(groupId);
+  const themeStyle =
+    wallpaper?.active ? wallpaperStyle(wallpaper.dataUrl) : getChatThemeSpec(currentTheme).style;
   const latest = group.messages[group.messages.length - 1];
 
   return (
@@ -241,6 +244,7 @@ export function GroupChatView({ groupId, isMobile }: { groupId: string; isMobile
 
       <GroupInfoDialog groupId={groupId} isOpen={infoOpen} onClose={() => setInfoOpen(false)} />
       <ChatThemeDialog
+        conversationId={groupId}
         isOpen={themeOpen}
         currentTheme={currentTheme}
         onSelect={(t) => controller.setChatTheme(groupId, t)}

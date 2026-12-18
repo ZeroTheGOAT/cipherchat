@@ -14,6 +14,7 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { previewTextForPayload } from '@relayview/shared/payload';
 import { controller, useAppState, useChat } from '../state/app.tsx';
 import { getChatThemeSpec } from '../lib/preferences.ts';
+import { useChatWallpaper, wallpaperStyle } from '../lib/wallpapers.ts';
 import {
   ChevronDownIcon,
   ChevronUpIcon,
@@ -112,7 +113,9 @@ export function ChatView({ chatId, isMobile }: { chatId: string; isMobile: boole
   const isTyping = (state.typingByChat[chatId]?.length ?? 0) > 0;
   const isPinned = state.pinnedChats.includes(chatId);
   const currentTheme = state.chatThemes[chatId] ?? 'default';
-  const themeStyle = getChatThemeSpec(currentTheme).style;
+  const wallpaper = useChatWallpaper(chatId);
+  const themeStyle =
+    wallpaper?.active ? wallpaperStyle(wallpaper.dataUrl) : getChatThemeSpec(currentTheme).style;
   const timeLocks = state.timeLocksByChat[chatId] ?? [];
   const chatAlerts = state.timeLockAlerts.filter((a) => a.chatId === chatId);
   const latest = chat.messages[chat.messages.length - 1];
@@ -368,6 +371,7 @@ export function ChatView({ chatId, isMobile }: { chatId: string; isMobile: boole
 
       <VerifyDialog chatId={chatId} isOpen={verifyOpen} onOpenChange={setVerifyOpen} />
       <ChatThemeDialog
+        conversationId={chatId}
         isOpen={themeOpen}
         currentTheme={currentTheme}
         onSelect={(t) => controller.setChatTheme(chatId, t)}

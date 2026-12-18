@@ -16,6 +16,7 @@ import {
   CloseIcon,
   EyeOffIcon,
   LockIcon,
+  PlusIcon,
   MicIcon,
   PaperclipIcon,
   SendIcon,
@@ -77,6 +78,24 @@ export function ConversationComposer({
   const [sensitive, setSensitive] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [recSeconds, setRecSeconds] = useState(0);
+  const [actionsOpen, setActionsOpen] = useState(false);
+  const actionsRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!actionsOpen) return;
+    function onPointerDown(event: PointerEvent) {
+      if (!actionsRef.current?.contains(event.target as Node)) setActionsOpen(false);
+    }
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') setActionsOpen(false);
+    }
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [actionsOpen]);
 
   const category = file ? mediaCategory(file.type) : undefined;
   const isVisualMedia = category === 'image' || category === 'video';
@@ -142,6 +161,32 @@ export function ConversationComposer({
       setUploading(false);
     }
   }
+
+  function runAction(fn: () => void) {
+    setActionsOpen(false);
+    fn();
+  }
+
+  const composerActions: { label: string; icon: React.ReactNode; onSelect: () => void; toggle?: boolean }[] = [
+    { label: 'Attach file', icon: <PaperclipIcon />, onSelect: () => runAction(() => openPicker('*/*')) },
+    {
+      label: 'Photo or video',
+      icon: <CameraIcon />,
+      onSelect: () => runAction(() => openPicker('image/*,video/*')),
+    },
+    {
+      label: 'Sensitive-content warning',
+      icon: <EyeOffIcon />,
+      toggle: true,
+      onSelect: () => runAction(() => setSensitive((v) => !v)),
+    },
+    ...(onOpenTimeLock
+      ? [{ label: 'Time-locked message', icon: <ClockIcon />, onSelect: () => runAction(onOpenTimeLock) }]
+      : []),
+    ...(onOpenContextLock
+      ? [{ label: 'Locked message or document', icon: <LockIcon />, onSelect: () => runAction(onOpenContextLock) }]
+      : []),
+  ];
 
   return (
     <>
@@ -272,50 +317,103 @@ export function ConversationComposer({
           </HStack>
         ) : (
           <HStack gap={1} align="end" width="100%">
-            <IconButton
-              variant="ghost"
-              size="sm"
-              label="Attach file"
-              icon={<PaperclipIcon />}
-              isDisabled={uploading}
-              onClick={() => openPicker('*/*')}
-            />
-            <IconButton
-              variant="ghost"
-              size="sm"
-              label="Attach photo or video"
-              icon={<CameraIcon />}
-              isDisabled={uploading}
-              onClick={() => openPicker('image/*,video/*')}
-            />
-            <IconButton
-              variant={sensitive ? 'secondary' : 'ghost'}
-              size="sm"
-              label={sensitive ? 'Disable sensitive warning' : 'Mark as sensitive'}
-              icon={<EyeOffIcon />}
-              isDisabled={uploading}
-              onClick={() => setSensitive((s) => !s)}
-            />
-            {onOpenTimeLock && (
-              <IconButton
-                variant="ghost"
-                size="sm"
-                label="Schedule time-locked message"
-                icon={<ClockIcon />}
-                isDisabled={uploading}
-                onClick={onOpenTimeLock}
-              />
-            )}
-            {onOpenContextLock && (
-              <IconButton
-                variant="ghost"
-                size="sm"
-                label="Send context-verified locked message or document"
-                icon={<LockIcon />}
-                isDisabled={uploading}
-                onClick={onOpenContextLock}
-              />
-            )}
+            {/* Compact actions menu: every composer action lives behind one + button */}
+            <div ref={actionsRef} style={{ position: 'relative', flexShrink: 0 }}>
+              <div style={{ position: 'relative', display: 'inline-flex' }}>
+                <IconButton
+                  variant={actionsOpen ? 'secondary' : 'ghost'}
+                  label={actionsOpen ? 'Close message options' : 'Message options'}
+                  icon={
+                    <PlusIcon
+                      style={{
+                        transform: actionsOpen ? 'rotate(45deg)' : undefined,
+                        transition: 'transform 0.15s ease',
+                      }}
+                    />
+                  }
+                  isDisabled={uploading}
+                  onClick={() => setActionsOpen((o) => !o)}
+                />
+                {sensitive && (
+                  <span
+                    aria-hidden="true"
+                    title="Sensitive-content warning on"
+                    style={{
+                      position: 'absolute',
+                      top: '4px',
+                      right: '4px',
+                      width: '8px',
+                      height: '8px',
+                      borderRadius: '50%',
+                      background: 'var(--color-accent)',
+                      border: '2px solid var(--color-background-body)',
+                      boxSizing: 'content-box',
+                      pointerEvents: 'none',
+                    }}
+                  />
+                )}
+              </div>
+
+              {actionsOpen && (
+                <div
+                  role="menu"
+                  aria-label="Message options"
+                  style={{
+                    position: 'absolute',
+                    bottom: 'calc(100% + 8px)',
+                    left: 0,
+                    zIndex: 20,
+                    minWidth: '232px',
+                    maxWidth: 'calc(100vw - 32px)',
+                    padding: '6px',
+                    borderRadius: '12px',
+                    border: '1px solid var(--color-border)',
+                    backgroundColor: 'var(--color-background-popover)',
+                    boxShadow: '0 8px 24px var(--color-shadow)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '2px',
+                  }}
+                >
+                  {composerActions.map((action) => (
+                    <button
+                      key={action.label}
+                      type="button"
+                      role={action.toggle ? 'menuitemcheckbox' : 'menuitem'}
+                      aria-checked={action.toggle ? sensitive : undefined}
+                      onClick={action.onSelect}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '10px',
+                        width: '100%',
+                        padding: '9px 10px',
+                        border: 0,
+                        borderRadius: '8px',
+                        background: 'transparent',
+                        color: 'var(--color-text-primary)',
+                        font: 'inherit',
+                        fontSize: '0.88rem',
+                        textAlign: 'left',
+                        cursor: 'pointer',
+                      }}
+                      onMouseEnter={(e) => {
+                        e.currentTarget.style.backgroundColor = 'var(--color-overlay-hover)';
+                      }}
+                      onMouseLeave={(e) => {
+                        e.currentTarget.style.backgroundColor = 'transparent';
+                      }}
+                    >
+                      <span style={{ display: 'inline-flex', color: 'var(--color-icon-secondary)' }}>{action.icon}</span>
+                      <span style={{ flex: 1 }}>{action.label}</span>
+                      {action.toggle && sensitive && (
+                        <span style={{ fontSize: '0.76rem', color: 'var(--color-text-secondary)' }}>On</span>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
 
             <div style={{ flex: 1, minWidth: 0 }}>
               <ChatComposerInput
