@@ -13,6 +13,7 @@ import type { RelayStatus, SendMessageResult } from '@relayview/shared/types';
 import { acknowledgeMessage, enqueueMessage, getPendingForRecipient, getRelayStatus } from './queue.ts';
 import { getChatIfParticipant } from './routes-chats.ts';
 import { emitToUser, isUserOnline, type Io } from './realtime.ts';
+import { isBlockedEitherWay } from './recovery.ts';
 import { rateLimit } from './security.ts';
 import type { ServerConfig } from './config.ts';
 import { isUuid } from '@relayview/shared/util';
@@ -63,6 +64,10 @@ export function messageRoutes(pool: pg.Pool, config: ServerConfig, io: Io): Rout
     }
 
     const recipientId = chat.user_a === req.user!.id ? chat.user_b : chat.user_a;
+    if (await isBlockedEitherWay(pool, req.user!.id, recipientId)) {
+      res.status(403).json({ error: 'user_blocked' });
+      return;
+    }
     try {
       const { row, deduplicated } = await enqueueMessage(pool, {
         messageId: env.messageId,

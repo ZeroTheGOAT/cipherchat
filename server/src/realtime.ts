@@ -158,6 +158,11 @@ export function setupRealtime(httpServer: HttpServer, pool: pg.Pool, config: Ser
       void getChatIfParticipant(pool, chatId, userId)
         .then(async (chat) => {
           if (!chat) return;
+          const { rows: prefRows } = await pool.query<{ read_receipts_enabled: boolean }>(
+            'SELECT read_receipts_enabled FROM users WHERE id = $1',
+            [userId],
+          );
+          if (prefRows[0] && !prefRows[0].read_receipts_enabled) return;
           const peerId = chat.user_a === userId ? chat.user_b : chat.user_a;
           const { rows } = await pool.query<{ message_id: string; read_at: Date }>(
             `UPDATE message_status SET read_at = now()

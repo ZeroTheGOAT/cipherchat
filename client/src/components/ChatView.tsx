@@ -1,20 +1,39 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Avatar, AvatarStatusDot } from '@astryxdesign/core/Avatar';
+import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
 import { ChatSystemMessage } from '@astryxdesign/core/Chat';
 import { Heading } from '@astryxdesign/core/Heading';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
+import { MoreMenu } from '@astryxdesign/core/MoreMenu';
 import { Spinner } from '@astryxdesign/core/Spinner';
 import { Text } from '@astryxdesign/core/Text';
+import { TextInput } from '@astryxdesign/core/TextInput';
+import { previewTextForPayload } from '@relayview/shared/payload';
 import { controller, useAppState, useChat } from '../state/app.tsx';
-import { PhoneIcon, ShieldIcon, VideoIcon } from './Icons.tsx';
+import { getChatThemeSpec } from '../lib/preferences.ts';
+import {
+  ChevronDownIcon,
+  ChevronUpIcon,
+  PaletteIcon,
+  PhoneIcon,
+  SearchIcon,
+  ShieldIcon,
+  VideoIcon,
+  XIcon,
+} from './Icons.tsx';
 import { ConversationComposer } from './ConversationComposer.tsx';
 import { ConversationPane, ConversationTranscript } from './ConversationPane.tsx';
 import { ReplyMessage, useReplyDraft } from './ReplyMessage.tsx';
 import { MediaAttachment } from './MediaAttachment.tsx';
 import { VerifyDialog } from './VerifyDialog.tsx';
+import { ContextLockedCard } from './ContextLockedCard.tsx';
+import { TimeLockCard } from './TimeLockCard.tsx';
+import { TimeLockComposerDialog } from './TimeLockComposerDialog.tsx';
+import { ContextLockComposerDialog } from './ContextLockComposerDialog.tsx';
+import { ChatThemeDialog } from './ChatThemeDialog.tsx';
 
 function presenceSubtitle(online: boolean, lastSeenAt: string | null, isTyping: boolean): string {
   if (isTyping) return 'typing…';
@@ -27,70 +46,136 @@ function presenceSubtitle(online: boolean, lastSeenAt: string | null, isTyping: 
 }
 
 export function ChatView({ chatId, isMobile }: { chatId: string; isMobile: boolean }) {
-  const chat = useChat(chatId);
-  const state = useAppState();
   const navigate = useNavigate();
+  const state = useAppState();
+  const chat = useChat(chatId);
   const [verifyOpen, setVerifyOpen] = useState(false);
-  const { composerRef, reply, cancelReply, selectReply } = useReplyDraft();
+  const [themeOpen, setThemeOpen] = useState(false);
+  const [timeLockOpen, setTimeLockOpen] = useState(false);
+  const [contextLockOpen, setContextLockOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchIdx, setSearchIdx] = useState(0);
+  const [highlightedId, setHighlightedId] = useState<string | null>(null);
+  const { reply, composerRef, cancelReply, selectReply } = useReplyDraft();
 
-  const verified = chat?.verification === 'verified';
-  const messages = useMemo(() => chat?.messages ?? [], [chat?.messages]);
-  const messagesById = useMemo(() => new Map(messages.map((message) => [message.messageId, message])), [messages]);
+  const messagesById = useMemo(
+    () => new Map((chat?.messages ?? []).map((m) => [m.messageId, m])),
+    [chat?.messages],
+  );
+
+  const searchMatches = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q || !chat) return [];
+    return chat.messages
+      .filter((m) => {
+        const text = m.payload ? previewTextForPayload(m.payload) : (m.plaintext ?? '');
+        return text.toLowerCase().includes(q);
+      })
+      .map((m) => m.messageId);
+  }, [searchQuery, chat]);
 
   useEffect(() => {
-    return () => {
-      controller.setActiveChat(null);
-    };
+    setSearchIdx(0);
+  }, [searchQuery]);
+
+  useEffect(() => {
+    controller.setActiveChat(chatId);
+    return () => controller.setActiveChat(null);
   }, [chatId]);
 
-  if (!chat) {
-    return (
-      <VStack width="100%" height="100dvh" padding={6} hAlign="center" align="center">
-        <Spinner label="Loading conversation…" />
-      </VStack>
-    );
+  function jumpToMessage(messageId: string) {
+    const el = document.querySelector(`[data-message-id="${messageId}"]`);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+    setHighlightedId(messageId);
+    setTimeout(() => {
+      setHighlightedId((prev) => (prev === messageId ? null : prev));
+    }, 1800);
   }
 
-  const peerPresence = state.presence[chat.summary.peer.id];
-  const isOnline = !!peerPresence?.online;
+  useEffect(() => {
+    if (searchOpen && searchMatches.length > 0) {
+      const target = searchMatches[searchIdx % searchMatches.length];
+      if (target) jumpToMessage(target);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchIdx, searchMatches.length, searchOpen]);
+
+  if (!chat) return null;
+
+  const peer = chat.summary.peer;
+  const isVerified = chat.verification === 'verified';
+  const presence = state.presence[peer.id];
+  const online = !!presence?.online;
   const isTyping = (state.typingByChat[chatId]?.length ?? 0) > 0;
-  const subtitle = presenceSubtitle(isOnline, peerPresence?.lastSeenAt ?? null, isTyping);
+  const isPinned = state.pinnedChats.includes(chatId);
+  const currentTheme = state.chatThemes[chatId] ?? 'default';
+  const themeStyle = getChatThemeSpec(currentTheme).style;
+  const timeLocks = state.timeLocksByChat[chatId] ?? [];
+  const chatAlerts = state.timeLockAlerts.filter((a) => a.chatId === chatId);
+  const latest = chat.messages[chat.messages.length - 1];
 
   return (
     <ConversationPane isMobile={isMobile}>
+      {/* Header */}
       <HStack
         padding={3}
-        gap={3}
+        justify="between"
         align="center"
         width="100%"
-        style={{ flexShrink: 0, borderBlockEnd: '1px solid var(--color-border)' }}
+        style={{ borderBottom: '1px solid var(--color-border)', flexShrink: 0 }}
       >
-        {isMobile && <Button variant="ghost" size="sm" label="← Back" onClick={() => navigate('/')} />}
-        <Avatar
-          name={chat.summary.peer.username}
-          size="md"
-          status={isOnline ? <AvatarStatusDot variant="success" label="Online" /> : undefined}
-        />
-        <VStack gap={0} hAlign="start" style={{ flex: 1, minWidth: 0 }}>
-          <Text type="large">{chat.summary.peer.username}</Text>
-          <Text type="supporting" size="sm">
-            {subtitle}
-          </Text>
-        </VStack>
+        <HStack gap={2} align="center">
+          {isMobile && (
+            <Button variant="ghost" size="sm" label="Back" onClick={() => navigate('/')} />
+          )}
+          <Avatar
+            name={peer.username}
+            size="sm"
+            status={online ? <AvatarStatusDot variant="success" label="Online" /> : undefined}
+          />
+          <VStack gap={0} hAlign="start">
+            <Heading level={3}>{peer.username}</Heading>
+            <Text type="supporting" size="sm">
+              {presenceSubtitle(online, presence?.lastSeenAt ?? null, isTyping)}
+            </Text>
+          </VStack>
+        </HStack>
 
         <HStack gap={1} align="center">
-          {verified && (
+          <IconButton
+            variant={searchOpen ? 'secondary' : 'ghost'}
+            size="sm"
+            label="Search in chat"
+            icon={<SearchIcon />}
+            onClick={() => {
+              setSearchOpen((o) => !o);
+              setSearchQuery('');
+            }}
+          />
+          <IconButton
+            variant="ghost"
+            size="sm"
+            label="Chat background theme"
+            icon={<PaletteIcon />}
+            onClick={() => setThemeOpen(true)}
+          />
+          {isVerified && (
             <>
               <IconButton
-                label="Voice call"
                 variant="ghost"
+                size="sm"
+                label="Voice call"
                 icon={<PhoneIcon />}
                 isDisabled={state.call.phase !== 'idle'}
                 onClick={() => void controller.startCall(chatId, 'voice')}
               />
               <IconButton
-                label="Video call"
                 variant="ghost"
+                size="sm"
+                label="Video call"
                 icon={<VideoIcon />}
                 isDisabled={state.call.phase !== 'idle'}
                 onClick={() => void controller.startCall(chatId, 'video')}
@@ -98,79 +183,206 @@ export function ChatView({ chatId, isMobile }: { chatId: string; isMobile: boole
             </>
           )}
           <IconButton
-            label="Safety code"
-            variant="ghost"
+            variant={isVerified ? 'ghost' : 'secondary'}
+            size="sm"
+            label="Verify contact"
             icon={<ShieldIcon />}
             onClick={() => setVerifyOpen(true)}
+          />
+          <MoreMenu
+            label="Chat options"
+            alignment="end"
+            items={[
+              { label: isPinned ? 'Unpin chat' : 'Pin chat', onClick: () => controller.togglePinChat(chatId) },
+              { label: 'Change background theme', onClick: () => setThemeOpen(true) },
+              { label: 'Block contact', onClick: () => void controller.blockUser({ userId: peer.id }) },
+            ]}
           />
         </HStack>
       </HStack>
 
-      <VStack width="100%" gap={0} style={{ flex: 1, minHeight: 0 }}>
-        {verified ? (
-          <ConversationTranscript
-            latest={messages.at(-1)}
-            composer={
-              <ConversationComposer
-                composerRef={composerRef}
-                reply={reply}
-                onCancelReply={cancelReply}
-                peerName={chat.summary.peer.username}
-                onTyping={() => controller.notifyTyping(chatId)}
-                onSend={(value, replyToId, file, viewOnce, durationSeconds) => file
-                  ? controller.sendMedia(chatId, file, value, replyToId, viewOnce, durationSeconds)
-                  : controller.send(chatId, value, replyToId)}
+      {/* In-chat message search bar */}
+      {searchOpen && (
+        <HStack
+          gap={2}
+          paddingInline={3}
+          paddingBlock={2}
+          align="center"
+          width="100%"
+          style={{ borderBottom: '1px solid var(--color-border)', flexShrink: 0 }}
+        >
+          <div style={{ flex: 1 }}>
+            <TextInput
+              label="Search messages"
+              isLabelHidden
+              placeholder="Search messages in this chat…"
+              value={searchQuery}
+              onChange={setSearchQuery}
+            />
+          </div>
+          {searchQuery.trim() && (
+            <Text type="supporting" size="sm" style={{ whiteSpace: 'nowrap' }}>
+              {searchMatches.length === 0
+                ? '0 matches'
+                : `${(searchIdx % searchMatches.length) + 1} / ${searchMatches.length}`}
+            </Text>
+          )}
+          <IconButton
+            variant="ghost"
+            size="sm"
+            label="Previous match"
+            icon={<ChevronUpIcon />}
+            isDisabled={searchMatches.length === 0}
+            onClick={() => setSearchIdx((i) => (i - 1 + searchMatches.length) % searchMatches.length)}
+          />
+          <IconButton
+            variant="ghost"
+            size="sm"
+            label="Next match"
+            icon={<ChevronDownIcon />}
+            isDisabled={searchMatches.length === 0}
+            onClick={() => setSearchIdx((i) => (i + 1) % searchMatches.length)}
+          />
+          <IconButton
+            variant="ghost"
+            size="sm"
+            label="Close search"
+            icon={<XIcon />}
+            onClick={() => {
+              setSearchOpen(false);
+              setSearchQuery('');
+            }}
+          />
+        </HStack>
+      )}
+
+      {/* Real-time Time-Lock verification alerts */}
+      {chatAlerts.length > 0 && (
+        <VStack gap={1} paddingInline={3} paddingBlock={2} width="100%" style={{ flexShrink: 0 }}>
+          {chatAlerts.map((a) => (
+            <HStack key={a.id} gap={2} align="center" width="100%">
+              <div style={{ flex: 1 }}>
+                <Banner status="info" title={a.text} />
+              </div>
+              <IconButton
+                variant="ghost"
+                size="sm"
+                label="Dismiss alert"
+                icon={<XIcon />}
+                onClick={() => controller.dismissTimeLockAlert(a.id)}
               />
-            }
-          >
-            {!chat.messagesLoaded && <ChatSystemMessage>Loading…</ChatSystemMessage>}
-            {chat.messagesLoaded && messages.length === 0 && (
-              <ChatSystemMessage>End-to-end encrypted</ChatSystemMessage>
-            )}
-            {messages.map((message) => (
+            </HStack>
+          ))}
+        </VStack>
+      )}
+
+      {/* Messages */}
+      <ConversationTranscript
+        latest={latest}
+        themeStyle={themeStyle}
+        composer={
+          isVerified ? (
+            <ConversationComposer
+              composerRef={composerRef}
+              reply={reply}
+              onCancelReply={cancelReply}
+              peerName={peer.username}
+              onTyping={() => controller.notifyTyping(chatId, false)}
+              onOpenTimeLock={() => setTimeLockOpen(true)}
+              onOpenContextLock={() => setContextLockOpen(true)}
+              onSend={(text, replyToId, file, viewOnce, durationSeconds, sensitive) =>
+                file
+                  ? controller.sendMedia(chatId, file, text, replyToId, viewOnce, durationSeconds, sensitive)
+                  : controller.send(chatId, text, replyToId, sensitive)
+              }
+            />
+          ) : (
+            <VStack padding={3} width="100%" align="center" style={{ borderTop: '1px solid var(--color-border)' }}>
+              <Button variant="primary" label="Verify contact to start messaging" onClick={() => setVerifyOpen(true)} />
+            </VStack>
+          )
+        }
+      >
+        {!chat.messagesLoaded ? (
+          <HStack justify="center" padding={4}>
+            <Spinner label="Decrypting messages…" />
+          </HStack>
+        ) : chat.messages.length === 0 && timeLocks.length === 0 ? (
+          <ChatSystemMessage>
+            {isVerified ? 'Messages are end-to-end encrypted.' : 'Verify this contact to start messaging.'}
+          </ChatSystemMessage>
+        ) : (
+          <>
+            {chat.messages.map((m) => (
               <ReplyMessage
-                key={message.messageId}
-                message={message}
-                quoted={message.payload?.replyToId ? messagesById.get(message.payload.replyToId) : undefined}
+                key={m.messageId}
+                message={m}
+                quoted={m.payload?.replyToId ? messagesById.get(m.payload.replyToId) : undefined}
                 onReply={selectReply}
-                peerName={chat.summary.peer.username}
-                metadata={message.direction === 'out' && message.sendState === 'failed' && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    label="Retry"
-                    onClick={() => void controller.retrySend(chatId, message.messageId)}
-                  />
-                )}
+                onJumpToMessage={jumpToMessage}
+                onEdit={(id, nextText) => controller.editMessage(chatId, id, nextText)}
+                onDelete={(id) => controller.deleteMessage(chatId, id)}
+                onToggleReaction={(id, emoji) => controller.toggleReaction(chatId, id, emoji)}
+                currentUserId={state.user?.id}
+                isHighlighted={highlightedId === m.messageId}
+                peerName={peer.username}
+                metadata={
+                  m.direction === 'out' && m.sendState === 'failed' ? (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      label="Retry"
+                      onClick={() => void controller.retrySend(chatId, m.messageId)}
+                    />
+                  ) : undefined
+                }
               >
-                {message.payload?.kind === 'media' ? (
+                {m.payload?.kind === 'media' ? (
                   <MediaAttachment
-                    payload={message.payload}
-                    isOutgoing={message.direction === 'out'}
-                    senderName={message.direction === 'out' ? state.user?.username ?? 'You' : chat.summary.peer.username}
+                    payload={m.payload}
+                    isOutgoing={m.direction === 'out'}
+                    senderName={m.direction === 'out' ? 'You' : peer.username}
+                  />
+                ) : m.payload?.kind === 'context_locked' ? (
+                  <ContextLockedCard
+                    payload={m.payload}
+                    isOutgoing={m.direction === 'out'}
+                    senderName={m.direction === 'out' ? 'You' : peer.username}
                   />
                 ) : (
-                  message.plaintext ?? 'Message could not be decrypted'
+                  m.plaintext ?? 'Unable to decrypt message'
                 )}
               </ReplyMessage>
             ))}
-          </ConversationTranscript>
-        ) : (
-          <VStack padding={6} gap={3} width="100%" height="100%" hAlign="center" align="center" style={{ flex: 1 }}>
-            <ShieldIcon />
-            <Heading level={3}>
-              {chat.verification === 'key_changed' ? 'Security code changed' : chat.summary.peer.username}
-            </Heading>
-            <Button
-              variant="primary"
-              label={chat.verification === 'key_changed' ? 'Verify again' : 'Verify safety code'}
-              onClick={() => setVerifyOpen(true)}
-            />
-          </VStack>
+
+            {timeLocks.map((tl) => (
+              <TimeLockCard
+                key={tl.messageId}
+                record={tl}
+                isOutgoing={tl.senderId === state.user?.id}
+              />
+            ))}
+          </>
         )}
-      </VStack>
+      </ConversationTranscript>
 
       <VerifyDialog chatId={chatId} isOpen={verifyOpen} onOpenChange={setVerifyOpen} />
+      <ChatThemeDialog
+        isOpen={themeOpen}
+        currentTheme={currentTheme}
+        onSelect={(t) => controller.setChatTheme(chatId, t)}
+        onClose={() => setThemeOpen(false)}
+      />
+      <TimeLockComposerDialog
+        isOpen={timeLockOpen}
+        onClose={() => setTimeLockOpen(false)}
+        onSend={(text, unlockIso, expiryIso) => controller.sendTimeLocked(chatId, text, unlockIso, expiryIso)}
+      />
+      <ContextLockComposerDialog
+        isOpen={contextLockOpen}
+        onClose={() => setContextLockOpen(false)}
+        onSend={(q, a, content) => controller.sendContextLocked(chatId, q, a, content)}
+      />
     </ConversationPane>
   );
 }

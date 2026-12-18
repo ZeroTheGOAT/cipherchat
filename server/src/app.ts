@@ -19,6 +19,8 @@ import { chatRoutes } from './routes-chats.ts';
 import { messageRoutes } from './routes-messages.ts';
 import { mediaRoutes } from './routes-media.ts';
 import { groupRoutes } from './routes-groups.ts';
+import { webauthnRoutes } from './routes-webauthn.ts';
+import { timeLockRoutes, sweepExpiredTimeLocks } from './routes-timelock.ts';
 import { setupRealtime, emitToUser, type Io } from './realtime.ts';
 import { sweepExpired } from './queue.ts';
 
@@ -64,6 +66,8 @@ export async function createRelayServer(config: ServerConfig): Promise<RunningSe
   app.use(messageRoutes(db.pool, config, io));
   app.use(mediaRoutes(db.pool, config, io));
   app.use(groupRoutes(db.pool, config, io));
+  app.use(webauthnRoutes(db.pool, config));
+  app.use(timeLockRoutes(db.pool, config, io));
 
   app.get('/api/network-info', requireAuth, (_req, res) => {
     res.json({
@@ -104,6 +108,7 @@ export async function createRelayServer(config: ServerConfig): Promise<RunningSe
         }
       })
       .catch((err) => console.error('[sweep]', err.message));
+    sweepExpiredTimeLocks(db.pool, io).catch((err) => console.error('[timelock-sweep]', err.message));
   }, config.sweepIntervalSeconds * 1000);
   sweepTimer.unref();
 

@@ -13,7 +13,12 @@
 
 import { io, type Socket } from 'socket.io-client';
 import type {
+  BlockedUser,
   CallAnswerPayload,
+  ChatThemeId,
+  NotificationSettings,
+  TimeLockEvent,
+  TimeLockRecord,
   CallControlPayload,
   CallIcePayload,
   CallOfferPayload,
@@ -31,14 +36,21 @@ import { MAX_MEDIA_BYTES } from '@relayview/shared/types';
 import { makeEnvelope, validateEnvelope, type Envelope } from '@relayview/shared/envelope';
 import {
   decodeMessagePayload,
+  encodeContextLockedPayload,
+  encodeDeletePayload,
+  encodeEditPayload,
   encodeMediaPayload,
+  encodeReactionPayload,
   encodeTextPayload,
+  isControlPayload,
   previewTextForPayload,
+  type DisplayPayload,
   type MessagePayload,
   type ViewOnce,
 } from '@relayview/shared/payload';
 import {
   decryptBackup,
+  encryptContextLockedPayload,
   decryptGroupMessage,
   encryptBackup,
   encryptGroupMessage,
@@ -54,6 +66,19 @@ import {
 } from '@relayview/shared/crypto';
 import { base64ToBytes, bytesToBase64, newUuid } from '@relayview/shared/util';
 import { api } from './api.ts';
+import {
+  loadChatThemes,
+  loadNotificationSettings,
+  loadPinnedChats,
+  loadUnreadCounts,
+  playNotificationTone,
+  saveChatThemes,
+  saveNotificationSettings,
+  savePinnedChats,
+  saveUnreadCounts,
+  showDesktopNotification,
+} from './preferences.ts';
+import { loginWithBiometrics as webauthnLogin } from './webauthn.ts';
 import * as db from './db.ts';
 import { clearMediaCache } from './media-cache.ts';
 import { idleCallState, WebRtcCallManager, type CallState } from './webrtc.ts';
@@ -75,11 +100,77 @@ export interface DisplayMessage {
   senderId: string;
   senderUsername?: string;
   plaintext: string | null;
-  payload: MessagePayload | null;
+  payload: DisplayPayload | null;
   clientSentAt: number;
   sendState: SendState | null;
   acceptedAt: string | null;
   readAt?: string;
+  editedAt?: number;
+  reactions?: Record<string, string[]>;
+  timeLock?: TimeLockRecord;
+}
+
+export interface TimeLockAlert {
+  id: string;
+  chatId: string;
+  messageId: string;
+  text: string;
+  at: number;
+}
+
+/**
+ * Fold encrypted control payloads (edit, delete, reaction) onto their target
+ * display messages in chronological order, and hide control payloads from view.
+ */
+type RawDisplayMessage = Omit<DisplayMessage, 'payload'> & { payload: MessagePayload | null };
+
+function foldDisplayMessages(raw: RawDisplayMessage[]): DisplayMessage[] {
+  const byId = new Map<string, DisplayMessage>();
+  const order: string[] = [];
+
+  for (const m of raw) {
+    const p = m.payload;
+    if (p && isControlPayload(p)) {
+      const target = byId.get(p.targetMessageId);
+      if (!target) continue;
+      if (p.kind === 'edit') {
+        if (target.senderId === m.senderId && target.payload?.kind === 'text') {
+          byId.set(target.messageId, {
+            ...target,
+            plaintext: p.newText,
+            payload: { ...target.payload, text: p.newText },
+            editedAt: p.editedAt,
+          });
+        }
+      } else if (p.kind === 'delete') {
+        if (target.senderId === m.senderId || m.direction === 'out') {
+          byId.delete(target.messageId);
+        }
+      } else if (p.kind === 'reaction') {
+        const nextReactions: Record<string, string[]> = { ...(target.reactions ?? {}) };
+        const users = new Set(nextReactions[p.emoji] ?? []);
+        if (p.action === 'add') users.add(m.senderId);
+        else users.delete(m.senderId);
+        if (users.size === 0) delete nextReactions[p.emoji];
+        else nextReactions[p.emoji] = [...users];
+        byId.set(target.messageId, { ...target, reactions: nextReactions });
+      }
+      continue;
+    }
+
+    const displayMsg: DisplayMessage = { ...m, payload: p };
+    if (!byId.has(m.messageId)) {
+      order.push(m.messageId);
+    }
+    byId.set(m.messageId, displayMsg);
+  }
+
+  const result: DisplayMessage[] = [];
+  for (const id of order) {
+    const msg = byId.get(id);
+    if (msg) result.push(msg);
+  }
+  return result;
 }
 
 export interface ChatState {
@@ -126,6 +217,15 @@ export interface AppState {
   typingByChat: Record<string, TypingEntry[]>;
   call: CallState;
   networkInfo: NetworkInfo | null;
+  pendingRecoveryKeys: string[] | null;
+  ownFingerprint: string | null;
+  chatThemes: Record<string, ChatThemeId>;
+  pinnedChats: string[];
+  unreadCounts: Record<string, number>;
+  notifications: NotificationSettings;
+  blockedUsers: BlockedUser[];
+  timeLocksByChat: Record<string, TimeLockRecord[]>;
+  timeLockAlerts: TimeLockAlert[];
 }
 
 const initialState: AppState = {
@@ -143,6 +243,15 @@ const initialState: AppState = {
   typingByChat: {},
   call: idleCallState,
   networkInfo: null,
+  pendingRecoveryKeys: null,
+  ownFingerprint: null,
+  chatThemes: loadChatThemes(),
+  pinnedChats: loadPinnedChats(),
+  unreadCounts: loadUnreadCounts(),
+  notifications: loadNotificationSettings(),
+  blockedUsers: [],
+  timeLocksByChat: {},
+  timeLockAlerts: [],
 };
 
 type Listener = () => void;
@@ -209,15 +318,18 @@ class Controller {
 
   private async finishLogin(user: SessionUser): Promise<void> {
     const keyRec = await db.loadKeys(user.id);
+    let ownFingerprint: string | null = null;
     if (keyRec) {
       this.keys = { ecdh: keyRec.ecdh, ecdsa: keyRec.ecdsa };
       this.ownBundle = await buildKeyBundle(user.id, this.keys);
+      ownFingerprint = await fingerprintHexOf(this.ownBundle);
     }
     this.patch({
       phase: 'ready',
       user,
       keysPresent: !!keyRec,
       missingKeys: !keyRec,
+      ownFingerprint,
     });
     if (keyRec) {
       await this.afterKeysReady();
@@ -225,20 +337,130 @@ class Controller {
   }
 
   private async afterKeysReady(): Promise<void> {
-    await Promise.all([this.refreshChats(), this.refreshGroups()]);
+    await Promise.all([this.refreshChats(), this.refreshGroups(), this.refreshBlocked()]);
     this.connectSocket();
-    await Promise.all([this.catchUpPending(), this.catchUpPendingGroupMessages()]);
+    await Promise.all([this.catchUpPending(), this.catchUpPendingGroupMessages(), this.refreshTimeLocks()]);
     void this.fetchNetworkInfo();
   }
 
-  async signup(username: string, password: string): Promise<{ ok: boolean; error?: string }> {
+  async signup(username: string, password: string): Promise<{ ok: boolean; recoveryKeys?: string[]; error?: string }> {
     const userId = crypto.randomUUID();
     const { keys, bundle } = await generateAndBundle(userId);
     const res = await api.signup(userId, username, password, bundle);
     if (!res.ok) return { ok: false, error: res.error };
     await db.saveKeys(userId, keys.ecdh, keys.ecdsa);
+    this.patch({ pendingRecoveryKeys: res.data.recoveryKeys });
     await this.finishLogin(res.data.user);
+    return { ok: true, recoveryKeys: res.data.recoveryKeys };
+  }
+
+  dismissRecoveryKeys(): void {
+    this.patch({ pendingRecoveryKeys: null });
+  }
+
+  async recoverAccount(
+    username: string,
+    recoveryKey: string,
+    newPassword: string,
+  ): Promise<{ ok: boolean; remainingKeys?: number; error?: string }> {
+    const res = await api.recoverAccount(username, recoveryKey, newPassword);
+    if (!res.ok) return { ok: false, error: res.error };
+    await this.finishLogin(res.data.user);
+    return { ok: true, remainingKeys: res.data.remainingKeys };
+  }
+
+  async loginWithBiometrics(username: string): Promise<{ ok: boolean; error?: string }> {
+    const res = await webauthnLogin(username);
+    if (!res.ok) return { ok: false, error: res.error };
+    await this.finishLogin(res.user);
     return { ok: true };
+  }
+
+  async regenerateRecoveryKeys(password: string): Promise<{ ok: boolean; recoveryKeys?: string[]; error?: string }> {
+    const res = await api.regenerateRecoveryKeys(password);
+    if (!res.ok) return { ok: false, error: res.error };
+    if (this.state.user) {
+      this.patch({
+        user: { ...this.state.user, recoveryKeysRemaining: res.data.remainingKeys },
+      });
+    }
+    return { ok: true, recoveryKeys: res.data.recoveryKeys };
+  }
+
+  async updatePrivacy(patch: {
+    stealthMode?: boolean;
+    readReceiptsEnabled?: boolean;
+    autoBlurImages?: boolean;
+  }): Promise<{ ok: boolean; error?: string }> {
+    const res = await api.updatePrivacy(patch);
+    if (!res.ok) return { ok: false, error: res.error };
+    this.patch({ user: res.data.user });
+    return { ok: true };
+  }
+
+  async refreshBlocked(): Promise<void> {
+    const res = await api.listBlocked();
+    if (res.ok) this.patch({ blockedUsers: res.data.blocked });
+  }
+
+  async blockUser(target: { userId?: string; username?: string }): Promise<{ ok: boolean; error?: string }> {
+    const res = await api.blockUser(target);
+    if (!res.ok) return { ok: false, error: res.error };
+    const existing = this.state.blockedUsers.filter((b) => b.userId !== res.data.blocked.userId);
+    this.patch({ blockedUsers: [res.data.blocked, ...existing] });
+    return { ok: true };
+  }
+
+  async unblockUser(userId: string): Promise<{ ok: boolean; error?: string }> {
+    const res = await api.unblockUser(userId);
+    if (!res.ok) return { ok: false, error: res.error };
+    this.patch({ blockedUsers: this.state.blockedUsers.filter((b) => b.userId !== userId) });
+    return { ok: true };
+  }
+
+  setChatTheme(id: string, themeId: ChatThemeId): void {
+    const next = { ...this.state.chatThemes, [id]: themeId };
+    saveChatThemes(next);
+    this.patch({ chatThemes: next });
+  }
+
+  togglePinChat(id: string): void {
+    const set = new Set(this.state.pinnedChats);
+    if (set.has(id)) set.delete(id);
+    else set.add(id);
+    const next = [...set];
+    savePinnedChats(next);
+    this.patch({ pinnedChats: next });
+  }
+
+  clearUnread(id: string): void {
+    if (!this.state.unreadCounts[id]) return;
+    const next = { ...this.state.unreadCounts };
+    delete next[id];
+    saveUnreadCounts(next);
+    this.patch({ unreadCounts: next });
+  }
+
+  private bumpUnread(id: string, title: string, body: string): void {
+    if (this.activeChatId === id) return;
+    const next = { ...this.state.unreadCounts, [id]: (this.state.unreadCounts[id] ?? 0) + 1 };
+    saveUnreadCounts(next);
+    this.patch({ unreadCounts: next });
+    const n = this.state.notifications;
+    if (n.soundEnabled) playNotificationTone();
+    if (n.desktopEnabled) {
+      showDesktopNotification(title, n.showPreview ? body : 'New encrypted message');
+    }
+  }
+
+  updateNotifications(patch: Partial<NotificationSettings>): void {
+    const next = { ...this.state.notifications, ...patch };
+    saveNotificationSettings(next);
+    this.patch({ notifications: next });
+  }
+
+  dismissTimeLockAlert(id: string): void {
+    this.patch({ timeLockAlerts: this.state.timeLockAlerts.filter((a) => a.id !== id) });
   }
 
   async login(username: string, password: string): Promise<{ ok: boolean; error?: string }> {
@@ -428,15 +650,26 @@ class Controller {
   }
 
   private async refreshPreview(chatId: string): Promise<void> {
-    const chat = this.state.chats.find((x) => x.summary.chatId === chatId);
+    const chat = this.state.chats.find((c) => c.summary.chatId === chatId);
     if (!chat) return;
     const locals = await db.getChatMessages(chatId);
-    if (locals.length === 0) return;
-    const latest = locals.reduce((a, b) => (a.envelope.clientSentAt >= b.envelope.clientSentAt ? a : b));
-    const display = await this.toDisplayMessage(latest, chat);
-    const previewText = display.payload ? previewTextForPayload(display.payload) : display.plaintext;
+    if (locals.length === 0) {
+      await this.patchChat(chatId, { preview: undefined });
+      return;
+    }
+    const raw: RawDisplayMessage[] = [];
+    for (const m of locals) {
+      raw.push(await this.toDisplayMessage(m, chat));
+    }
+    const folded = foldDisplayMessages(raw);
+    const latest = folded[folded.length - 1];
+    if (!latest) {
+      await this.patchChat(chatId, { preview: undefined });
+      return;
+    }
+    const previewText = latest.payload ? previewTextForPayload(latest.payload) : latest.plaintext;
     await this.patchChat(chatId, {
-      preview: { text: previewText, at: latest.envelope.clientSentAt, direction: latest.direction },
+      preview: { text: previewText, at: latest.clientSentAt, direction: latest.direction },
     });
   }
 
@@ -452,6 +685,7 @@ class Controller {
 
   async openChat(chatId: string): Promise<void> {
     this.activeChatId = chatId;
+    this.clearUnread(chatId);
     const chat = this.state.chats.find((c) => c.summary.chatId === chatId);
     if (!chat || !this.keys || !this.state.user) return;
 
@@ -467,12 +701,12 @@ class Controller {
     }
 
     const locals = await db.getChatMessages(chatId);
-    const display: DisplayMessage[] = [];
+    const display: RawDisplayMessage[] = [];
     const activeChat = this.state.chats.find((c) => c.summary.chatId === chatId)!;
     for (const m of locals) {
       display.push(await this.toDisplayMessage(m, activeChat));
     }
-    await this.patchChat(chatId, { messages: display, messagesLoaded: true });
+    await this.patchChat(chatId, { messages: foldDisplayMessages(display), messagesLoaded: true });
 
     // Emit read receipts for incoming messages when viewing verified chat
     if (activeChat.verification === 'verified') {
@@ -484,7 +718,7 @@ class Controller {
     }
   }
 
-  private async toDisplayMessage(m: LocalMessage, chat: ChatState): Promise<DisplayMessage> {
+  private async toDisplayMessage(m: LocalMessage, chat: ChatState): Promise<RawDisplayMessage> {
     let plaintext = this.plaintextCache.get(m.messageId) ?? null;
     if (!plaintext) {
       plaintext = await this.decryptLocalCopy(m, chat);
@@ -623,6 +857,9 @@ class Controller {
     });
     socket.on('message:status', (status: RelayStatus) => {
       void this.applyRelayStatus(status);
+    });
+    socket.on('timelock:update', (event: TimeLockEvent) => {
+      void this.handleTimeLockEvent(event);
     });
 
     // Read receipts
@@ -842,9 +1079,14 @@ class Controller {
     await api.ack(env.messageId);
 
     const chatNow = this.state.chats.find((c) => c.summary.chatId === chatId);
+    const decodedIncoming = decodeMessagePayload(outcome.plaintext);
     if (chatNow?.messagesLoaded) {
       const display = await this.toDisplayMessage(local, chatNow);
-      await this.patchChat(chatId, { messages: [...chatNow.messages, display] });
+      await this.patchChat(chatId, { messages: foldDisplayMessages([...chatNow.messages, display]) });
+    }
+    if (!isControlPayload(decodedIncoming)) {
+      const preview = previewTextForPayload(decodedIncoming);
+      this.bumpUnread(chatId, chatNow?.summary.peer.username ?? 'CipherChat', preview);
     }
     void this.refreshPreview(chatId);
 
@@ -867,14 +1109,233 @@ class Controller {
   /* 1:1 sending (text + encrypted media/files)                      */
   /* -------------------------------------------------------------- */
 
-  async send(chatId: string, plaintext: string, replyToId?: string): Promise<{ ok: boolean; error?: string }> {
+  async send(chatId: string, plaintext: string, replyToId?: string, sensitive?: boolean): Promise<{ ok: boolean; error?: string }> {
     const text = plaintext.trim();
     if (!text) return { ok: false, error: 'empty' };
     this.stopTyping(chatId, false);
-    return this.sendRawPayload(chatId, replyToId ? encodeTextPayload(text, replyToId) : text);
+    return this.sendRawPayload(
+      chatId,
+      replyToId || sensitive ? encodeTextPayload(text, replyToId, sensitive) : text,
+    );
   }
 
-  async sendMedia(chatId: string, file: File, caption?: string, replyToId?: string, viewOnce?: ViewOnce, durationSeconds?: number): Promise<{ ok: boolean; error?: string }> {
+  async editMessage(chatId: string, messageId: string, newText: string): Promise<{ ok: boolean; error?: string }> {
+    const trimmed = newText.trim();
+    if (!trimmed) return { ok: false, error: 'empty' };
+    return this.sendRawPayload(chatId, encodeEditPayload(messageId, trimmed));
+  }
+
+  async deleteMessage(chatId: string, messageId: string): Promise<{ ok: boolean; error?: string }> {
+    const chat = this.state.chats.find((c) => c.summary.chatId === chatId);
+    const target = chat?.messages.find((m) => m.messageId === messageId);
+    if (target && target.direction === 'out') {
+      void this.sendRawPayload(chatId, encodeDeletePayload(messageId));
+    }
+    await db.deleteMessage(chatId, messageId);
+    if (chat?.messagesLoaded) {
+      await this.patchChat(chatId, {
+        messages: chat.messages.filter((m) => m.messageId !== messageId),
+      });
+    }
+    void this.refreshPreview(chatId);
+    return { ok: true };
+  }
+
+  async toggleReaction(chatId: string, messageId: string, emoji: string): Promise<{ ok: boolean; error?: string }> {
+    const user = this.state.user;
+    const chat = this.state.chats.find((c) => c.summary.chatId === chatId);
+    if (!user || !chat) return { ok: false, error: 'not_ready' };
+    const target = chat.messages.find((m) => m.messageId === messageId);
+    const hasReacted = (target?.reactions?.[emoji] ?? []).includes(user.id);
+    const action = hasReacted ? 'remove' : 'add';
+    return this.sendRawPayload(chatId, encodeReactionPayload(messageId, emoji, action));
+  }
+
+  async sendContextLocked(
+    chatId: string,
+    question: string,
+    answer: string,
+    content: { kind: 'text'; text: string } | { kind: 'media'; file: File; caption?: string },
+    replyToId?: string,
+  ): Promise<{ ok: boolean; error?: string }> {
+    const q = question.trim();
+    const a = answer.trim();
+    if (!q || !a) return { ok: false, error: 'invalid_input' };
+    const chat = this.state.chats.find((c) => c.summary.chatId === chatId);
+    if (!chat || !this.keys || !this.state.user) return { ok: false, error: 'not_ready' };
+    if (chat.verification !== 'verified') return { ok: false, error: 'unverified' };
+
+    let innerPlaintext: string;
+    let meta: { lockedKind: 'text' | 'media'; fileName?: string; mimeType?: string; size?: number };
+
+    if (content.kind === 'text') {
+      const text = content.text.trim();
+      if (!text) return { ok: false, error: 'empty' };
+      innerPlaintext = JSON.stringify({ kind: 'text', text });
+      meta = { lockedKind: 'text' };
+    } else {
+      const file = content.file;
+      if (file.size === 0) return { ok: false, error: 'empty_file' };
+      if (file.size > MAX_MEDIA_BYTES) return { ok: false, error: 'file_too_large' };
+      const rawBytes = new Uint8Array(await file.arrayBuffer());
+      const encrypted = await encryptMediaBytes(rawBytes);
+      const uploaded = await api.uploadMedia({ chatId }, encrypted.ciphertext, false);
+      if (!uploaded.ok) return { ok: false, error: uploaded.error };
+      innerPlaintext = JSON.stringify({
+        kind: 'media',
+        mediaId: uploaded.data.mediaId,
+        fileName: file.name || 'document',
+        mimeType: file.type || 'application/octet-stream',
+        size: file.size,
+        keyB64: encrypted.keyB64,
+        ivB64: encrypted.ivB64,
+        sha256B64: encrypted.sha256B64,
+        caption: content.caption?.trim() || undefined,
+      });
+      meta = {
+        lockedKind: 'media',
+        fileName: file.name || 'document',
+        mimeType: file.type || 'application/octet-stream',
+        size: file.size,
+      };
+    }
+
+    const locked = await encryptContextLockedPayload(innerPlaintext, a);
+    const payloadJson = encodeContextLockedPayload({
+      question: q,
+      ...locked,
+      ...meta,
+      ...(replyToId ? { replyToId } : {}),
+    });
+    return this.sendRawPayload(chatId, payloadJson);
+  }
+
+  async sendTimeLocked(
+    chatId: string,
+    plaintext: string,
+    unlockAtIso: string,
+    expiresAtIso?: string | null,
+    replyToId?: string,
+    sensitive?: boolean,
+  ): Promise<{ ok: boolean; error?: string }> {
+    const text = plaintext.trim();
+    if (!text) return { ok: false, error: 'empty' };
+    const chat = this.state.chats.find((c) => c.summary.chatId === chatId);
+    if (!chat || !this.keys || !this.state.user) return { ok: false, error: 'not_ready' };
+    if (chat.verification !== 'verified') return { ok: false, error: 'unverified' };
+
+    const rawPayload = encodeTextPayload(text, replyToId, sensitive);
+    const envelope = await encryptForPeer(
+      this.keys,
+      this.state.user.id,
+      chat.peerBundle,
+      chat.summary.peer.id,
+      chat.peerFingerprint,
+      chatId,
+      rawPayload,
+    );
+    const res = await api.createTimeLock(chatId, envelope, unlockAtIso, expiresAtIso);
+    if (!res.ok) return { ok: false, error: res.error };
+
+    this.plaintextCache.set(envelope.messageId, rawPayload);
+    const current = this.state.timeLocksByChat[chatId] ?? [];
+    this.patch({
+      timeLocksByChat: {
+        ...this.state.timeLocksByChat,
+        [chatId]: [...current.filter((t) => t.messageId !== res.data.timeLock.messageId), res.data.timeLock],
+      },
+    });
+    return { ok: true };
+  }
+
+  async refreshTimeLocks(): Promise<void> {
+    if (!this.keys || !this.state.user) return;
+    const res = await api.listTimeLocks();
+    if (!res.ok) return;
+    const grouped: Record<string, TimeLockRecord[]> = {};
+    for (const tl of res.data.timeLocks) {
+      if (tl.envelope && !this.plaintextCache.has(tl.messageId)) {
+        const chat = this.state.chats.find((c) => c.summary.chatId === tl.chatId);
+        if (chat) {
+          const outcome = await decryptFromPeer(
+            this.keys,
+            this.state.user.id,
+            chat.summary.peer.id,
+            chat.peerBundle,
+            chat.peerFingerprint,
+            tl.envelope,
+          );
+          if (outcome.ok) this.plaintextCache.set(tl.messageId, outcome.plaintext);
+        }
+      }
+      const list = grouped[tl.chatId] ?? [];
+      list.push(tl);
+      grouped[tl.chatId] = list;
+    }
+    this.patch({ timeLocksByChat: grouped });
+  }
+
+  async openTimeLocked(chatId: string, messageId: string): Promise<{ ok: boolean; error?: string; plaintext?: string }> {
+    const chat = this.state.chats.find((c) => c.summary.chatId === chatId);
+    if (!chat || !this.keys || !this.state.user) return { ok: false, error: 'not_ready' };
+    const res = await api.openTimeLock(messageId);
+    if (!res.ok) {
+      if (res.error === 'expired') void this.refreshTimeLocks();
+      return { ok: false, error: res.error };
+    }
+    const outcome = await decryptFromPeer(
+      this.keys,
+      this.state.user.id,
+      chat.summary.peer.id,
+      chat.peerBundle,
+      chat.peerFingerprint,
+      res.data.envelope,
+    );
+    if (outcome.ok) {
+      this.plaintextCache.set(messageId, outcome.plaintext);
+    }
+    const current = this.state.timeLocksByChat[chatId] ?? [];
+    this.patch({
+      timeLocksByChat: {
+        ...this.state.timeLocksByChat,
+        [chatId]: current.map((t) => (t.messageId === messageId ? res.data.timeLock : t)),
+      },
+    });
+    return { ok: true, plaintext: outcome.ok ? outcome.plaintext : undefined };
+  }
+
+  getCachedPlaintext(messageId: string): string | null {
+    return this.plaintextCache.get(messageId) ?? null;
+  }
+
+  private async handleTimeLockEvent(event: TimeLockEvent): Promise<void> {
+    await this.refreshTimeLocks();
+    const userId = this.state.user?.id;
+    if (!userId) return;
+    if (event.event === 'opened' && event.openedAt && event.senderId === userId) {
+      const formatted = new Date(event.openedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+      const text = `Your message was opened at ${formatted}.`;
+      const alert: TimeLockAlert = { id: newUuid(), chatId: event.chatId, messageId: event.messageId, text, at: Date.now() };
+      this.patch({ timeLockAlerts: [alert, ...this.state.timeLockAlerts].slice(0, 10) });
+      if (this.state.notifications.timeLockAlerts) {
+        if (this.state.notifications.soundEnabled) playNotificationTone();
+        if (this.state.notifications.desktopEnabled) showDesktopNotification('Time-Locked Message Opened', text);
+      }
+    } else if (event.event === 'expired' && event.senderId === userId) {
+      const text = 'Message not opened before expiry.';
+      const alert: TimeLockAlert = { id: newUuid(), chatId: event.chatId, messageId: event.messageId, text, at: Date.now() };
+      this.patch({ timeLockAlerts: [alert, ...this.state.timeLockAlerts].slice(0, 10) });
+      if (this.state.notifications.timeLockAlerts) {
+        if (this.state.notifications.soundEnabled) playNotificationTone();
+        if (this.state.notifications.desktopEnabled) showDesktopNotification('Time-Locked Message Expired', text);
+      }
+    } else if (event.event === 'created' && event.senderId !== userId) {
+      const chat = this.state.chats.find((c) => c.summary.chatId === event.chatId);
+      this.bumpUnread(event.chatId, chat?.summary.peer.username ?? 'CipherChat', 'Time-locked message');
+    }
+  }
+
+  async sendMedia(chatId: string, file: File, caption?: string, replyToId?: string, viewOnce?: ViewOnce, durationSeconds?: number, sensitive?: boolean): Promise<{ ok: boolean; error?: string }> {
     const chat = this.state.chats.find((c) => c.summary.chatId === chatId);
     if (!chat || !this.keys || !this.state.user) return { ok: false, error: 'not_ready' };
     if (chat.verification !== 'verified') return { ok: false, error: 'unverified' };
@@ -898,6 +1359,7 @@ class Controller {
       replyToId,
       viewOnce,
       durationSeconds,
+      ...(sensitive ? { sensitive: true } : {}),
     });
 
     return this.sendRawPayload(chatId, payloadJson);
@@ -986,7 +1448,7 @@ class Controller {
     const fresh = this.state.chats.find((c) => c.summary.chatId === chatId)!;
     if (fresh.messages.some((m) => m.messageId === local.messageId)) return;
     const display = await this.toDisplayMessage(local, fresh);
-    await this.patchChat(chatId, { messages: [...fresh.messages, display] });
+    await this.patchChat(chatId, { messages: foldDisplayMessages([...fresh.messages, display]) });
     void this.refreshPreview(chatId);
   }
 
@@ -1169,19 +1631,20 @@ class Controller {
 
   async openGroup(groupId: string): Promise<void> {
     this.activeChatId = groupId;
+    this.clearUnread(groupId);
     const group = this.state.groups.find((g) => g.summary.groupId === groupId);
     if (!group || !this.keys || !this.state.user) return;
 
     await this.syncGroupKeys(group.summary);
     const locals = await db.getGroupMessages(groupId);
-    const display: DisplayMessage[] = [];
+    const display: RawDisplayMessage[] = [];
     for (const m of locals) {
       display.push(await this.toGroupDisplayMessage(m, group.summary));
     }
-    await this.patchGroup(groupId, { messages: display, messagesLoaded: true });
+    await this.patchGroup(groupId, { messages: foldDisplayMessages(display), messagesLoaded: true });
   }
 
-  private async toGroupDisplayMessage(m: LocalGroupMessage, group: GroupSummary): Promise<DisplayMessage> {
+  private async toGroupDisplayMessage(m: LocalGroupMessage, group: GroupSummary): Promise<RawDisplayMessage> {
     let plaintext = this.plaintextCache.get(m.messageId) ?? null;
     if (!plaintext) {
       const storedKey = await db.getGroupSenderKey(m.groupId, m.senderId, m.keyVersion);
@@ -1226,6 +1689,37 @@ class Controller {
         direction: latest.direction,
       },
     });
+  }
+
+  async editGroupMessage(groupId: string, messageId: string, newText: string): Promise<{ ok: boolean; error?: string }> {
+    const trimmed = newText.trim();
+    if (!trimmed) return { ok: false, error: 'empty' };
+    return this.sendGroupRawPayload(groupId, encodeEditPayload(messageId, trimmed));
+  }
+
+  async deleteGroupMessage(groupId: string, messageId: string): Promise<{ ok: boolean; error?: string }> {
+    const group = this.state.groups.find((g) => g.summary.groupId === groupId);
+    const target = group?.messages.find((m) => m.messageId === messageId);
+    if (target && target.direction === 'out') {
+      void this.sendGroupRawPayload(groupId, encodeDeletePayload(messageId));
+    }
+    await db.deleteGroupMessage(groupId, messageId);
+    if (group?.messagesLoaded) {
+      await this.patchGroup(groupId, {
+        messages: group.messages.filter((m) => m.messageId !== messageId),
+      });
+    }
+    void this.refreshGroupPreview(groupId);
+    return { ok: true };
+  }
+
+  async toggleGroupReaction(groupId: string, messageId: string, emoji: string): Promise<{ ok: boolean; error?: string }> {
+    const user = this.state.user;
+    const group = this.state.groups.find((g) => g.summary.groupId === groupId);
+    if (!user || !group) return { ok: false, error: 'not_ready' };
+    const target = group.messages.find((m) => m.messageId === messageId);
+    const hasReacted = (target?.reactions?.[emoji] ?? []).includes(user.id);
+    return this.sendGroupRawPayload(groupId, encodeReactionPayload(messageId, emoji, hasReacted ? 'remove' : 'add'));
   }
 
   async sendGroup(groupId: string, text: string, replyToId?: string): Promise<{ ok: boolean; error?: string }> {
@@ -1291,7 +1785,7 @@ class Controller {
     const gNow = this.state.groups.find((g) => g.summary.groupId === groupId);
     if (gNow?.messagesLoaded) {
       const display = await this.toGroupDisplayMessage(local, gNow.summary);
-      await this.patchGroup(groupId, { messages: [...gNow.messages, display] });
+      await this.patchGroup(groupId, { messages: foldDisplayMessages([...gNow.messages, display]) });
     }
     void this.refreshGroupPreview(groupId);
 
@@ -1362,7 +1856,7 @@ class Controller {
     const gNow = this.state.groups.find((g) => g.summary.groupId === groupId);
     if (gNow?.messagesLoaded) {
       const display = await this.toGroupDisplayMessage(local, gNow.summary);
-      await this.patchGroup(groupId, { messages: [...gNow.messages, display] });
+      await this.patchGroup(groupId, { messages: foldDisplayMessages([...gNow.messages, display]) });
     }
     void this.refreshGroupPreview(groupId);
   }

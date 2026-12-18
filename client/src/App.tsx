@@ -7,6 +7,8 @@ import { InvitePage } from './pages/InvitePage.tsx';
 import { HomePage } from './pages/HomePage.tsx';
 import { MissingKeysPage } from './pages/MissingKeysPage.tsx';
 import { CallOverlay } from './components/CallOverlay.tsx';
+import { RecoveryKeysDialog } from './components/RecoveryKeysDialog.tsx';
+import { controller } from './state/app.tsx';
 
 export function App() {
   const state = useAppState();
@@ -48,6 +50,14 @@ export function App() {
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
       <CallOverlay />
+      {state.pendingRecoveryKeys && state.user && (
+        <RecoveryKeysDialog
+          isOpen
+          username={state.user.username}
+          keys={state.pendingRecoveryKeys}
+          onClose={() => controller.dismissRecoveryKeys()}
+        />
+      )}
     </>
   );
 }

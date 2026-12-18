@@ -8,6 +8,7 @@ import type pg from 'pg';
 import { requireAuth, type AuthedRequest } from './auth.ts';
 import { randomToken, sha256, rateLimit } from './security.ts';
 import { inTransaction } from './db.ts';
+import { isBlockedEitherWay } from './recovery.ts';
 import type { ServerConfig } from './config.ts';
 import { newUuid } from '@relayview/shared/util';
 

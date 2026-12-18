@@ -541,3 +541,101 @@ export function base64UrlToBytes(b64url: string): Uint8Array {
   const padded = b64 + '='.repeat((4 - (b64.length % 4)) % 4);
   return base64ToBytes(padded);
 }
+
+/* ------------------------------------------------------------------ */
+/* Context-Verified Encrypted Message Unlocking (local Q&A PBKDF2)    */
+/* ------------------------------------------------------------------ */
+
+export interface ContextLockedCiphertext {
+  saltB64: string;
+  ivB64: string;
+  ctB64: string;
+  iterations: number;
+}
+
+const CONTEXT_LOCK_ITERATIONS = 100_000;
+
+/** Normalize a sender/receiver answer for deterministic local key derivation. */
+export function normalizeContextAnswer(answer: string): string {
+  return answer.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+async function deriveContextKey(
+  normalizedAnswer: string,
+  salt: Uint8Array,
+  iterations: number,
+): Promise<CryptoKey> {
+  const base = await subtle().importKey(
+    'raw',
+    utf8Encode(normalizedAnswer) as BufferSource,
+    'PBKDF2',
+    false,
+    ['deriveKey'],
+  );
+  return subtle().deriveKey(
+    {
+      name: 'PBKDF2',
+      salt: salt as BufferSource,
+      iterations,
+      hash: 'SHA-256',
+    },
+    base,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt', 'decrypt'],
+  );
+}
+
+/**
+ * Encrypt plaintext (message text or JSON-encoded media metadata/key) locally
+ * using a key derived from the normalized answer. The server never sees the
+ * answer or plaintext.
+ */
+export async function encryptContextLockedPayload(
+  plaintext: string,
+  answer: string,
+): Promise<ContextLockedCiphertext> {
+  const normalized = normalizeContextAnswer(answer);
+  if (!normalized) throw new Error('empty_context_answer');
+  const salt = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
+  const key = await deriveContextKey(normalized, salt, CONTEXT_LOCK_ITERATIONS);
+  const ct = await subtle().encrypt(
+    { name: 'AES-GCM', iv: iv as BufferSource },
+    key,
+    utf8Encode(plaintext) as BufferSource,
+  );
+  return {
+    saltB64: bytesToBase64(salt),
+    ivB64: bytesToBase64(iv),
+    ctB64: bytesToBase64(new Uint8Array(ct)),
+    iterations: CONTEXT_LOCK_ITERATIONS,
+  };
+}
+
+/**
+ * Attempt to unlock a context-locked payload locally with the given answer.
+ * Returns the decrypted plaintext if correct, or null if authentication fails.
+ */
+export async function decryptContextLockedPayload(
+  locked: ContextLockedCiphertext,
+  answer: string,
+): Promise<string | null> {
+  const normalized = normalizeContextAnswer(answer);
+  if (!normalized) return null;
+  try {
+    const key = await deriveContextKey(
+      normalized,
+      base64ToBytes(locked.saltB64),
+      locked.iterations || CONTEXT_LOCK_ITERATIONS,
+    );
+    const pt = await subtle().decrypt(
+      { name: 'AES-GCM', iv: base64ToBytes(locked.ivB64) as BufferSource },
+      key,
+      base64ToBytes(locked.ctB64) as BufferSource,
+    );
+    return utf8Decode(new Uint8Array(pt));
+  } catch {
+    return null;
+  }
+}
