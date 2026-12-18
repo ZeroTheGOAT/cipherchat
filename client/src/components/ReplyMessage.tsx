@@ -48,6 +48,8 @@ export function ReplyDraft({ message, peerName, onCancel }: {
 }) {
   return (
     <HStack
+      role="group"
+      aria-label="Replying to message"
       gap={2}
       align="center"
       justify="between"
@@ -55,7 +57,7 @@ export function ReplyDraft({ message, peerName, onCancel }: {
       paddingInline={3}
       paddingBlock={2}
       style={{
-        borderInlineStart: '2px solid var(--color-border-strong, var(--color-border))',
+        borderInlineStart: '2px solid var(--color-border-emphasized)',
         borderRadius: 'var(--radius-sm, 6px)',
       }}
     >
@@ -155,6 +157,8 @@ export function ReplyMessage({
   const category = mediaPayload ? mediaCategory(mediaPayload.mimeType) : undefined;
   const isInlineVisual = !!mediaPayload && !mediaPayload.viewOnce && (category === 'image' || category === 'video');
   const hasInlineTime = !!mediaPayload && !isInlineVisual && !mediaPayload.caption;
+  const isInlineAudio = !!mediaPayload && !mediaPayload.viewOnce && category === 'audio';
+  const isFileCard = !!mediaPayload && category !== 'audio' && category !== 'image' && category !== 'video';
   const hasQuote = !!message.payload?.replyToId;
   const isSensitiveText = message.payload?.kind === 'text' && message.payload.sensitive === true;
   const canEdit = outgoing && message.payload?.kind === 'text' && !!onEdit;
@@ -223,7 +227,10 @@ export function ReplyMessage({
   return (
     <div
       data-message-id={message.messageId}
-      onMouseEnter={() => setHovered(true)}
+      onMouseEnter={() => {
+        // Touch screens emulate hover after a tap; keep actions hover-only so phones use swipe gestures.
+        if (window.matchMedia('(hover: hover)').matches) setHovered(true);
+      }}
       onMouseLeave={() => {
         setHovered(false);
         setPickerOpen(false);
@@ -256,7 +263,9 @@ export function ReplyMessage({
           <ChatMessageBubble
             variant={isInlineVisual ? 'ghost' : 'filled'}
             style={{
-              ...(isInlineVisual ? { overflow: 'hidden', paddingBottom: 'var(--spacing-1)' } : {}),
+              ...(isInlineVisual ? { overflow: 'hidden', padding: 0 } : {}),
+              ...(isInlineAudio ? { width: '17.5rem', maxWidth: '100%', paddingInline: 'var(--spacing-2)' } : {}),
+              ...(isFileCard ? { width: '20rem', maxWidth: '100%' } : {}),
               ...(isContextLocked ? { maxWidth: '340px' } : {}),
               ...(offset ? { transform: `translateX(${offset}px)` } : { transition: 'transform 160ms ease' }),
               touchAction: 'pan-y',
@@ -273,7 +282,8 @@ export function ReplyMessage({
               const dy = event.clientY - d.startY;
               if (!d.locked && (Math.abs(dx) > 8 || Math.abs(dy) > 8)) {
                 d.locked = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
-                if (d.locked === 'x') event.currentTarget.setPointerCapture(event.pointerId);
+                // Don't call setPointerCapture here: on touch screens it fires lostpointercapture
+                // immediately, which reset the swipe before pointerup (breaking swipe reply/status).
               }
               if (d.locked !== 'x') return;
               const clamped = Math.max(outgoing ? -MAX_SWIPE : 0, Math.min(MAX_SWIPE, dx));
@@ -354,9 +364,10 @@ export function ReplyMessage({
                       padding: '2px 7px',
                       borderRadius: '999px',
                       border: mine
-                        ? '1px solid var(--color-text-primary, #111)'
+                        ? '1px solid var(--color-accent)'
                         : '1px solid var(--color-border)',
-                      background: 'var(--color-surface)',
+                      backgroundColor: 'var(--color-background-surface)',
+                      color: 'var(--color-text-primary)',
                       fontSize: '0.78rem',
                       cursor: 'pointer',
                     }}
@@ -419,8 +430,8 @@ export function ReplyMessage({
               style={{
                 border: '1px solid var(--color-border)',
                 borderRadius: '999px',
-                background: 'var(--color-surface)',
-                boxShadow: '0 2px 8px rgba(0,0,0,0.08)',
+                backgroundColor: 'var(--color-background-popover)',
+                boxShadow: '0 2px 10px var(--color-shadow)',
               }}
             >
               {QUICK_EMOJIS.map((emoji) => (

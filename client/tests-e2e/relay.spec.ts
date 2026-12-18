@@ -7,6 +7,7 @@
 import { test, expect } from '@playwright/test';
 import {
   createAndAcceptInvite,
+  revealMessageStatus,
   readSafetyCode,
   openChat,
   sendMessage,
@@ -48,7 +49,7 @@ test('offline message queues as ciphertext only in PostgreSQL', async () => {
   await sendMessage(alice.page, PHRASE);
 
   await expect(alice.page.locator('[data-sender]').getByText(PHRASE)).toBeVisible();
-  await expect(alice.page.getByRole('article').filter({ hasText: PHRASE }).getByRole('button', { name: 'Sent', exact: true })).toBeVisible();
+  await expect(await revealMessageStatus(alice.page, PHRASE)).toHaveText('Sent');
 
   // database holds ciphertext only, NEVER plaintext
   const db = testDb();
@@ -74,7 +75,7 @@ test('recipient catch-up: decrypts offline message, acks & clears queue, sends r
   await expect(bob.page.locator('[data-sender]').getByText(PHRASE)).toBeVisible({ timeout: 15_000 });
 
   // Alice sees the read tick after Bob opens the chat.
-  await expect(alice.page.getByRole('article').filter({ hasText: PHRASE }).getByRole('button', { name: 'Read', exact: true })).toBeVisible();
+  await expect(await revealMessageStatus(alice.page, PHRASE)).toContainText('Read');
 
   const db = testDb();
   await db.connect();
@@ -97,7 +98,7 @@ test('live delivery: online recipient receives in real time', async () => {
   await openChat(alice, bob.username);
   await sendMessage(alice.page, LIVE);
   await expect(bob.page.locator('[data-sender]').getByText(LIVE)).toBeVisible({ timeout: 10_000 });
-  await expect(alice.page.getByRole('article').filter({ hasText: LIVE }).getByRole('button', { name: 'Read', exact: true })).toBeVisible();
+  await expect(await revealMessageStatus(alice.page, LIVE)).toContainText('Read');
 });
 
 test('expiry: overdue offline message expires and is never delivered', async () => {
@@ -161,7 +162,7 @@ test('key change suspends sending until re-verification', async () => {
   const page2 = await context2.newPage();
   await page2.goto('/login');
   await page2.getByLabel('Username').fill(bob.username);
-  await page2.getByLabel('Password').fill('password-123');
+  await page2.getByRole('textbox', { name: /^Password/ }).fill('password-123');
   await page2.getByRole('button', { name: 'Sign in' }).click();
 
   await expect(page2.getByText('This browser has no keys')).toBeVisible({ timeout: 15_000 });
@@ -170,9 +171,12 @@ test('key change suspends sending until re-verification', async () => {
   await expect(page2.getByRole('button', { name: 'Chat actions' })).toBeVisible({ timeout: 15_000 });
 
   await openChat(alice, bob.username);
-  await expect(alice.page.getByText(/security code changed/i).first()).toBeVisible({ timeout: 10_000 });
+  // Key change suspends sending: the composer is replaced by the verify prompt.
+  await expect(alice.page.getByRole('button', { name: 'Verify contact to start messaging' })).toBeVisible({ timeout: 10_000 });
+  await expect(alice.page.getByRole('textbox', { name: 'Message input' })).toHaveCount(0);
 
-  await alice.page.getByRole('button', { name: 'Verify again' }).first().click();
+  await alice.page.getByRole('button', { name: 'Verify contact to start messaging' }).click();
+  await expect(alice.page.locator('dialog[open]').getByText('Security code changed')).toBeVisible();
   const newCode = await readSafetyCode(alice.page);
   expect(newCode).toMatch(/^(\d{5} ){5}\d{5}$/);
   await alice.page.locator('dialog[open]').getByRole('button', { name: 'Verify again' }).click();

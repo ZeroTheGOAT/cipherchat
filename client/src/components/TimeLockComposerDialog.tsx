@@ -94,8 +94,8 @@ export function TimeLockComposerDialog({
                 padding: '8px 10px',
                 borderRadius: '8px',
                 border: '1px solid var(--color-border)',
-                background: 'var(--color-surface)',
-                color: 'inherit',
+                backgroundColor: 'var(--color-background-surface)',
+                color: 'var(--color-text-primary)',
                 font: 'inherit',
               }}
             />
@@ -112,8 +112,8 @@ export function TimeLockComposerDialog({
                 padding: '8px 10px',
                 borderRadius: '8px',
                 border: '1px solid var(--color-border)',
-                background: 'var(--color-surface)',
-                color: 'inherit',
+                backgroundColor: 'var(--color-background-surface)',
+                color: 'var(--color-text-primary)',
                 font: 'inherit',
               }}
             />

@@ -76,7 +76,8 @@ export function RecoveryKeysDialog({
             padding: '12px',
             borderRadius: '8px',
             border: '1px solid var(--color-border)',
-            background: 'var(--color-surface-secondary, var(--color-surface))',
+            backgroundColor: 'var(--color-background-surface)',
+            color: 'var(--color-text-primary)',
             fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
             fontSize: '0.85rem',
           }}

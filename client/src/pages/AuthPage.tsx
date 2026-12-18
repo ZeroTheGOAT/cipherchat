@@ -129,7 +129,7 @@ export function AuthPage({ mode }: { mode: 'login' | 'signup' }) {
     if (!res.ok) {
       setError(
         res.error === 'no_biometrics_enrolled'
-          ? 'No biometric device enrolled for this account yet. Sign in with your password and enroll it in Security Dashboard.'
+          ? 'No biometric device enrolled for this account yet. Sign in with your password and enable it in Security settings.'
           : res.error === 'cancelled'
             ? 'Biometric prompt was cancelled.'
             : 'Biometric sign-in failed. Try your password instead.',
@@ -139,26 +139,26 @@ export function AuthPage({ mode }: { mode: 'login' | 'signup' }) {
     navigate(dest, { replace: true });
   }
 
-  const features = [
+  const highlights = [
     {
-      icon: <ShieldIcon />,
-      title: 'End-to-end encrypted by default',
-      desc: 'P-256 ECDH & AES-GCM-256 keys stay on your device. The relay only handles ciphertext.',
+      icon: <ShieldIcon width={18} height={18} />,
+      title: 'Private by default',
+      desc: 'Only you and the people you message can read what you send.',
     },
     {
-      icon: <ClockIcon />,
-      title: 'Time-locked messaging',
-      desc: 'Schedule messages that stay sealed until a chosen time, with real-time open and expiry verification.',
+      icon: <ClockIcon width={18} height={18} />,
+      title: 'Send on your schedule',
+      desc: 'Choose when a message opens and know the moment it is read.',
     },
     {
-      icon: <LockIcon />,
-      title: 'Context-verified unlocking',
-      desc: 'Lock sensitive documents behind a custom question verified locally in the browser.',
+      icon: <LockIcon width={18} height={18} />,
+      title: 'Lock important files',
+      desc: 'Protect a file or note behind a question only they can answer.',
     },
     {
-      icon: <KeyIcon />,
-      title: 'Self-custody security keys',
-      desc: 'No email resets or tracking. Your recovery keys are generated at sign-up and belong only to you.',
+      icon: <KeyIcon width={18} height={18} />,
+      title: 'Only you hold the keys',
+      desc: 'No email resets or tracking. Your recovery keys stay with you.',
     },
   ];
 
@@ -169,57 +169,79 @@ export function AuthPage({ mode }: { mode: 'login' | 'signup' }) {
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        padding: isCompact ? '20px 16px' : '32px 24px',
-        background: 'var(--color-surface, #ffffff)',
+        padding: isCompact ? '28px 16px' : '48px 32px',
+        backgroundColor: 'var(--color-background-body)',
+        color: 'var(--color-text-primary)',
       }}
     >
       <div
         style={{
           width: '100%',
-          maxWidth: isCompact ? '440px' : '940px',
+          maxWidth: isCompact ? '440px' : '960px',
           display: 'grid',
-          gridTemplateColumns: isCompact ? '1fr' : 'minmax(0, 1.1fr) minmax(0, 410px)',
-          gap: isCompact ? '24px' : '48px',
+          gridTemplateColumns: isCompact ? '1fr' : 'minmax(0, 1.15fr) minmax(0, 400px)',
+          gap: isCompact ? '32px' : '64px',
           alignItems: 'center',
         }}
       >
-        {/* Integrated Landing Section */}
-        <VStack gap={5} hAlign="start">
-          <HStack gap={3} align="center">
-            <CypherChatLogo size={36} />
-            <VStack gap={0} hAlign="start">
-              <Heading level={1}>CypherChat</Heading>
-              <Text type="supporting" size="sm">
-                Private, zero-knowledge encrypted messaging
-              </Text>
-            </VStack>
+        {/* Minimalistic Introduction Section */}
+        <VStack gap={6} hAlign="start">
+          <HStack gap={2} align="center">
+            <CypherChatLogo size={28} />
+            <Text size="lg" style={{ fontWeight: 600, letterSpacing: '-0.01em' }}>
+              CypherChat
+            </Text>
           </HStack>
 
-          <Text style={{ lineHeight: 1.6, maxWidth: '46ch' }}>
-            CypherChat is a self-hosted encrypted messenger built around local cryptography. Your messages,
-            private keys, and verification answers never leave your device in plaintext.
-          </Text>
+          <VStack gap={3} hAlign="start">
+            <Heading
+              level={1}
+              style={{
+                fontSize: isCompact ? '1.85rem' : '2.35rem',
+                lineHeight: 1.15,
+                letterSpacing: '-0.025em',
+                maxWidth: '18ch',
+              }}
+            >
+              Private messaging, kept strictly between you.
+            </Heading>
+            <Text
+              type="supporting"
+              style={{
+                fontSize: '1rem',
+                lineHeight: 1.6,
+                maxWidth: '44ch',
+              }}
+            >
+              A quiet, private space for everyday conversations and files — with no ads, no tracking, and no one listening in.
+            </Text>
+          </VStack>
 
-          <VStack gap={3} width="100%">
-            {features.map((f) => (
-              <HStack
-                key={f.title}
-                gap={3}
-                align="start"
-                padding={3}
-                width="100%"
-                style={{
-                  border: '1px solid var(--color-border-subtle, var(--color-border))',
-                  borderRadius: '10px',
-                }}
-              >
-                <div style={{ paddingTop: '2px', opacity: 0.85 }}>{f.icon}</div>
-                <VStack gap={0} hAlign="start" style={{ flex: 1 }}>
+          <VStack gap={4} width="100%" style={{ maxWidth: '440px' }}>
+            {highlights.map((item) => (
+              <HStack key={item.title} gap={3} align="start" width="100%">
+                <div
+                  style={{
+                    width: '32px',
+                    height: '32px',
+                    borderRadius: '8px',
+                    backgroundColor: 'var(--color-background-surface)',
+                    border: '1px solid var(--color-border)',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    flexShrink: 0,
+                    color: 'var(--color-icon-primary)',
+                  }}
+                >
+                  {item.icon}
+                </div>
+                <VStack gap={0} hAlign="start" style={{ flex: 1, paddingTop: '1px' }}>
                   <Text size="sm" style={{ fontWeight: 600 }}>
-                    {f.title}
+                    {item.title}
                   </Text>
-                  <Text type="supporting" size="sm">
-                    {f.desc}
+                  <Text type="supporting" size="sm" style={{ lineHeight: 1.45 }}>
+                    {item.desc}
                   </Text>
                 </VStack>
               </HStack>
@@ -236,17 +258,17 @@ export function AuthPage({ mode }: { mode: 'login' | 'signup' }) {
                 <VStack gap={0} hAlign="start">
                   <Heading level={2}>
                     {isRecover
-                      ? 'Recover with Security Key'
+                      ? 'Recover Account'
                       : isSignup
                         ? 'Create Account'
                         : 'Sign In'}
                   </Heading>
                   <Text type="supporting" size="sm">
                     {isRecover
-                      ? 'Use a one-time security key saved at sign-up.'
+                      ? 'Use one of the security keys you saved at sign-up.'
                       : isSignup
-                        ? 'Your encryption & security keys are generated locally.'
-                        : 'Sign in to your CypherChat account.'}
+                        ? 'Your security keys will be ready right after you join.'
+                        : 'Welcome back to CypherChat.'}
                   </Text>
                 </VStack>
               </HStack>

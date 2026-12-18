@@ -1,3 +1,4 @@
+import { MoreMenu } from '@astryxdesign/core/MoreMenu';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Avatar } from '@astryxdesign/core/Avatar';
@@ -12,6 +13,7 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { previewTextForPayload } from '@relayview/shared/payload';
 import { controller, useAppState, useGroup } from '../state/app.tsx';
 import { getChatThemeSpec } from '../lib/preferences.ts';
+import { useChatWallpaper, wallpaperStyle } from '../lib/wallpapers.ts';
 import {
   ChevronDownIcon,
   ChevronUpIcon,
@@ -84,7 +86,9 @@ export function GroupChatView({ groupId, isMobile }: { groupId: string; isMobile
       ? `${typingUsers.join(', ')} typing…`
       : `${group.summary.members.length} members`;
   const currentTheme = state.chatThemes[groupId] ?? 'default';
-  const themeStyle = getChatThemeSpec(currentTheme).style;
+  const wallpaper = useChatWallpaper(groupId);
+  const themeStyle =
+    wallpaper?.active ? wallpaperStyle(wallpaper.dataUrl) : getChatThemeSpec(currentTheme).style;
   const latest = group.messages[group.messages.length - 1];
 
   return (
@@ -106,29 +110,23 @@ export function GroupChatView({ groupId, isMobile }: { groupId: string; isMobile
         </HStack>
 
         <HStack gap={1} align="center">
-          <IconButton
-            variant={searchOpen ? 'secondary' : 'ghost'}
+          {/* Search, theme and group info live in the ⋯ menu, matching direct chats */}
+          <MoreMenu
+            label="Group options"
+            alignment="end"
             size="sm"
-            label="Search in group"
-            icon={<SearchIcon />}
-            onClick={() => {
-              setSearchOpen((o) => !o);
-              setSearchQuery('');
-            }}
-          />
-          <IconButton
-            variant="ghost"
-            size="sm"
-            label="Group background theme"
-            icon={<PaletteIcon />}
-            onClick={() => setThemeOpen(true)}
-          />
-          <IconButton
-            variant="ghost"
-            size="sm"
-            label="Group info"
-            icon={<UsersIcon />}
-            onClick={() => setInfoOpen(true)}
+            items={[
+              {
+                label: searchOpen ? 'Close message search' : 'Search messages',
+                icon: <SearchIcon />,
+                onClick: () => {
+                  setSearchOpen((o) => !o);
+                  setSearchQuery('');
+                },
+              },
+              { label: 'Group background theme', icon: <PaletteIcon />, onClick: () => setThemeOpen(true) },
+              { label: 'Group info', icon: <UsersIcon />, onClick: () => setInfoOpen(true) },
+            ]}
           />
         </HStack>
       </HStack>
@@ -241,6 +239,7 @@ export function GroupChatView({ groupId, isMobile }: { groupId: string; isMobile
 
       <GroupInfoDialog groupId={groupId} isOpen={infoOpen} onClose={() => setInfoOpen(false)} />
       <ChatThemeDialog
+        conversationId={groupId}
         isOpen={themeOpen}
         currentTheme={currentTheme}
         onSelect={(t) => controller.setChatTheme(groupId, t)}

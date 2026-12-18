@@ -1,0 +1,15 @@
+:root {
+  color-scheme: light dark;
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+  background-color: light-dark(#f1f1f1, #1b1b1b);
+  color: light-dark(#000000, #ffffff);
+}
+
+input[type="datetime-local"] {
+  color-scheme: light dark;
+}

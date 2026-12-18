@@ -7,6 +7,7 @@
 
 import { test, expect, devices, type Locator, type Page } from '@playwright/test';
 import {
+  attachViaComposer,
   chooseChatAction,
   createAndAcceptInvite,
   openChat,
@@ -31,7 +32,7 @@ test('encrypted media & file sharing encrypts on client and decrypts in peer bro
 
     // Attach a file containing distinctive secret text via hidden file input
     const secretFileBody = `SECRET_DOC_CONTENT_${Date.now()}`;
-    await alice.page.locator('input[type="file"]').setInputFiles({
+    await attachViaComposer(alice.page, 'Attach file', {
       name: 'project-notes.txt',
       mimeType: 'text/plain',
       buffer: Buffer.from(secretFileBody, 'utf8'),
@@ -62,7 +63,7 @@ test('encrypted media & file sharing encrypts on client and decrypts in peer bro
   }
 });
 
-test('holds to record, cancels on a left swipe, and sends playable audio on release', async ({ browser }) => {
+test('tap to record, cancel discards, and Send voice delivers playable audio', async ({ browser }) => {
   const alice = await signupProfile(browser, uniqueName('voa'), { ...devices['Pixel 7'], permissions: ['microphone'], colorScheme: 'dark' });
   const bob = await signupProfile(browser, uniqueName('vob'), { ...devices['Pixel 7'], colorScheme: 'dark', viewport: { width: 320, height: 700 } });
   try {
@@ -73,35 +74,30 @@ test('holds to record, cancels on a left swipe, and sends playable audio on rele
 
     const record = alice.page.getByRole('button', { name: 'Record voice message' });
     await expect(record).toBeEnabled();
-    const bounds = (await record.boundingBox())!;
-    const point = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
-    const input = await alice.context.newCDPSession(alice.page);
-    const recording = alice.page.getByText('Recording voice message…');
+    const recording = alice.page.getByText(/^Recording \d{2}:\d{2}$/);
     const transcript = bob.page.getByTestId('message-scroll');
 
+    // Tap the mic to start recording; Cancel discards it.
     await record.tap();
-    await expect(recording).toHaveCount(0);
-
-    await input.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
     await expect(recording).toBeVisible();
-    await input.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: point.x - 80, y: point.y }] });
-    await input.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await alice.page.getByRole('button', { name: 'Cancel', exact: true }).tap();
     await expect(recording).toHaveCount(0);
     await expect(transcript.locator('audio')).toHaveCount(0);
 
-    await input.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+    // Tap again, record, then send.
+    await record.tap();
     await expect(recording).toBeVisible();
     await alice.page.waitForTimeout(1300); // Keep enough audio to test pause and seeking.
-    await input.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-    await expect(alice.page.getByRole('button', { name: 'Send audio' })).toHaveCount(0);
+    await alice.page.getByRole('button', { name: 'Send voice' }).tap();
+    await expect(recording).toHaveCount(0);
 
     const sentVoice = alice.page.getByRole('group', { name: 'Voice message · Not listened' });
     const receivedVoice = bob.page.getByRole('group', { name: 'Voice message · Not listened' });
-    for (const voice of [sentVoice, receivedVoice]) {
-      const avatar = voice.getByRole('img', { name: alice.username });
+    for (const [voice, avatarName] of [[sentVoice, 'You'], [receivedVoice, alice.username]] as const) {
+      const avatar = voice.getByRole('img', { name: avatarName, exact: true });
       await expect(avatar).toBeVisible();
       const initial = await avatar.locator('.astryx-avatar-fallback').evaluate((element) => getComputedStyle(element, '::before').content);
-      expect(initial.split(' / ')[0]).toBe(JSON.stringify(alice.username[0]!.toUpperCase()));
+      expect(initial.split(' / ')[0]).toBe(JSON.stringify(avatarName[0]!.toUpperCase()));
     }
     await expect(receivedVoice.locator('[data-audio-waveform]')).toHaveAttribute('data-audio-waveform', 'decoded');
     const originalColor = await sentVoice.evaluate((element) => getComputedStyle(element).color);
@@ -152,10 +148,10 @@ test('holds to record, cancels on a left swipe, and sends playable audio on rele
     clip.writeUInt16LE(16, 34);
     clip.write('data', 36);
     clip.writeUInt32LE(clip.length - 44, 40);
-    await alice.page.locator('input[type="file"]').setInputFiles({
+    await attachViaComposer(alice.page, 'Attach file', {
       name: 'private-audio.wav', mimeType: 'audio/wav', buffer: clip,
     });
-    await alice.page.getByRole('button', { name: 'Limit audio to one play' }).click();
+    await alice.page.getByRole('button', { name: 'View once audio' }).click();
     await alice.page.getByRole('button', { name: 'Send audio', exact: true }).click();
     await expect(alice.page.getByRole('img', { name: 'Audio · Available to view once' })).toBeVisible();
     const openAudio = transcript.getByRole('button', { name: 'Open audio once' });
@@ -205,11 +201,10 @@ test('encrypted group chat creates group and delivers E2EE messages via Sender K
     await sendMessage(bob.page, 'Group reply');
     await expect(carol.page.getByRole('article').filter({ hasText: 'Group reply' })).toContainText(secretMsg);
 
-    await alice.page.getByRole('button', { name: 'Record voice message' }).focus();
-    await alice.page.keyboard.down('Space');
-    await expect(alice.page.getByText('Recording voice message…')).toBeVisible();
-    await alice.page.waitForTimeout(250);
-    await alice.page.keyboard.up('Space');
+    await alice.page.getByRole('button', { name: 'Record voice message' }).click();
+    await expect(alice.page.getByText(/^Recording \d{2}:\d{2}$/)).toBeVisible();
+    await alice.page.waitForTimeout(1300);
+    await alice.page.getByRole('button', { name: 'Send voice' }).click();
     for (const peer of [bob, carol]) {
       await expect(peer.page.getByRole('button', { name: 'Play audio' })).toBeVisible();
     }
@@ -255,14 +250,8 @@ test('preview and send media on mobile, with full-screen viewing and a photo cou
       mimeType: 'image/png',
       buffer: Buffer.from(photoData, 'base64'),
     };
-    const fileInput = alice.page.locator('input[type="file"]');
     const photoPreview = alice.page.getByRole('dialog', { name: 'Preview photo' });
-    const [photoPicker] = await Promise.all([
-      alice.page.waitForEvent('filechooser'),
-      alice.page.getByRole('button', { name: 'Add photo' }).tap(),
-    ]);
-    await expect(fileInput).toHaveAttribute('accept', 'image/*');
-    await photoPicker.setFiles(photo);
+    await attachViaComposer(alice.page, 'Photo or video', photo);
     await expectFullscreen(alice.page, photoPreview);
     await expect(photoPreview).toHaveCSS('background-color', 'rgb(27, 27, 27)');
     await expect(photoPreview.getByRole('img', { name: 'Photo preview' })).toHaveCSS('object-fit', 'contain');
@@ -306,14 +295,16 @@ test('preview and send media on mobile, with full-screen viewing and a photo cou
 
     const messageInput = alice.page.getByRole('textbox', { name: 'Message input' });
     await messageInput.fill('Photo caption draft');
-    await fileInput.setInputFiles({ ...photo, name: 'chat-photo.png' });
+    await attachViaComposer(alice.page, 'Photo or video', { ...photo, name: 'chat-photo.png' });
     await expect(photoPreview.getByRole('textbox', { name: 'Caption' })).toHaveValue('Photo caption draft');
     await photoPreview.getByRole('button', { name: 'Close' }).click();
     await expect(messageInput).toHaveText('Photo caption draft');
     await expect(bob.page.getByRole('button', { name: 'Open photo: chat-photo.png' })).toHaveCount(0);
-    await fileInput.setInputFiles({ ...photo, name: 'chat-photo.png' });
+    await attachViaComposer(alice.page, 'Photo or video', { ...photo, name: 'chat-photo.png' });
     await expect(photoPreview.getByRole('combobox', { name: 'Media visibility' })).toContainText('Keep in chat');
     await photoPreview.getByRole('button', { name: 'Send photo' }).click();
+    // Incoming photos are blurred by default (sensitive-content warning); tap to reveal first.
+    await bob.page.getByText('Tap to reveal', { exact: true }).tap();
     const photoTile = bob.page.getByRole('button', { name: 'Open photo: chat-photo.png' });
     const photoBubble = photoTile.locator('xpath=ancestor::*[contains(@class, "astryx-chat-message-bubble")]');
     await expect(photoBubble).toHaveCSS('padding-inline-start', '0px');
@@ -346,7 +337,7 @@ test('preview and send media on mobile, with full-screen viewing and a photo cou
       stream.getTracks().forEach((track) => track.stop());
       return [...new Uint8Array(await new Blob(chunks).arrayBuffer())];
     });
-    await fileInput.setInputFiles({
+    await attachViaComposer(alice.page, 'Photo or video', {
       name: 'private-video.webm', mimeType: 'video/webm', buffer: Buffer.from(clip),
     });
     const videoPreview = alice.page.getByRole('dialog', { name: 'Preview video' });
@@ -363,7 +354,7 @@ test('preview and send media on mobile, with full-screen viewing and a photo cou
     await expect(bob.page.getByRole('img', { name: 'Video · Viewed' })).toHaveText('Video');
     await expect(alice.page.getByRole('img', { name: 'Video · Viewed' })).toHaveText('Video');
 
-    await fileInput.setInputFiles({
+    await attachViaComposer(alice.page, 'Photo or video', {
       name: 'chat-video.webm', mimeType: 'video/webm', buffer: Buffer.from(clip),
     });
     await videoPreview.getByRole('button', { name: 'Send video', exact: true }).click();
@@ -387,7 +378,8 @@ test('stealth mode hides presence across reconnects and can be turned off', asyn
     await expect(presence('Online')).toBeVisible();
 
     await alice.page.getByRole('button', { name: alice.username }).click();
-    const stealth = alice.page.getByRole('switch', { name: 'Stealth mode' });
+    await alice.page.getByRole('button', { name: 'Privacy', exact: true }).click();
+    const stealth = alice.page.getByRole('switch', { name: 'Hide online status (Stealth mode)' });
     await stealth.click();
     await expect(stealth).toBeChecked();
     await expect(presence('Offline')).toBeVisible();
@@ -396,6 +388,7 @@ test('stealth mode hides presence across reconnects and can be turned off', asyn
 
     await alice.page.reload();
     await alice.page.getByRole('button', { name: alice.username }).click();
+    await alice.page.getByRole('button', { name: 'Privacy', exact: true }).click();
     await expect(stealth).toBeChecked();
     await stealth.click();
     await expect(stealth).not.toBeChecked();
@@ -412,10 +405,10 @@ test('encrypted backup export generates a recovery key in profile', async ({ bro
     await user.page.getByRole('button', { name: user.username }).click();
     const dialog = user.page.locator('dialog[open]');
     const downloadPromise = user.page.waitForEvent('download');
-    await dialog.getByRole('button', { name: 'Export' }).click();
+    await dialog.getByRole('button', { name: 'Export backup' }).click();
     const download = await downloadPromise;
-    expect(download.suggestedFilename()).toContain('.cipherchat');
-    await expect(dialog.getByText('Save your recovery key')).toBeVisible({ timeout: 10_000 });
+    expect(download.suggestedFilename()).toContain('.ccbackup');
+    await expect(dialog.getByText('Backup recovery key (save this)')).toBeVisible({ timeout: 10_000 });
   } finally {
     await user.context.close();
   }
