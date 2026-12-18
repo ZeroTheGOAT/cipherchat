@@ -46,9 +46,10 @@ export function ChatThemeDialog({
                   padding: '10px',
                   borderRadius: '10px',
                   border: active
-                    ? '2px solid var(--color-text-primary, #111)'
+                    ? '2px solid var(--color-accent)'
                     : '1px solid var(--color-border)',
-                  background: 'var(--color-surface)',
+                  backgroundColor: 'var(--color-background-surface)',
+                  color: 'var(--color-text-primary)',
                   cursor: 'pointer',
                   display: 'flex',
                   flexDirection: 'column',
@@ -60,8 +61,9 @@ export function ChatThemeDialog({
                     height: '44px',
                     width: '100%',
                     borderRadius: '6px',
-                    border: '1px solid var(--color-border-subtle, var(--color-border))',
-                    background: t.swatch,
+                    border: '1px solid var(--color-border)',
+                    backgroundColor: t.swatch,
+                    ...t.style,
                   }}
                 />
                 <div>

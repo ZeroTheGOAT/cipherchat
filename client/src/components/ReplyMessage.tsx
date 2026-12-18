@@ -55,7 +55,7 @@ export function ReplyDraft({ message, peerName, onCancel }: {
       paddingInline={3}
       paddingBlock={2}
       style={{
-        borderInlineStart: '2px solid var(--color-border-strong, var(--color-border))',
+        borderInlineStart: '2px solid var(--color-border-emphasized)',
         borderRadius: 'var(--radius-sm, 6px)',
       }}
     >
@@ -354,9 +354,10 @@ export function ReplyMessage({
                       padding: '2px 7px',
                       borderRadius: '999px',
                       border: mine
-                        ? '1px solid var(--color-text-primary, #111)'
+                        ? '1px solid var(--color-accent)'
                         : '1px solid var(--color-border)',
-                      background: 'var(--color-surface)',
+                      backgroundColor: 'var(--color-background-surface)',
+                      color: 'var(--color-text-primary)',
                       fontSize: '0.78rem',
                       cursor: 'pointer',
                     }}
@@ -419,8 +420,8 @@ export function ReplyMessage({
               style={{
                 border: '1px solid var(--color-border)',
                 borderRadius: '999px',
-                background: 'var(--color-surface)',
-                boxShadow: '0 2px 8px rgba(0,0,0,0.08)',
+                backgroundColor: 'var(--color-background-popover)',
+                boxShadow: '0 2px 10px var(--color-shadow)',
               }}
             >
               {QUICK_EMOJIS.map((emoji) => (

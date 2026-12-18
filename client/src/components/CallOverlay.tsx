@@ -119,7 +119,7 @@ export function CallOverlay() {
                     width: '100%',
                     maxHeight: '360px',
                     borderRadius: 'var(--radius-md, 10px)',
-                    background: 'var(--color-surface-sunken, #111)',
+                    backgroundColor: 'var(--color-background-body)',
                     objectFit: 'cover',
                   }}
                 />
@@ -135,7 +135,7 @@ export function CallOverlay() {
                     width: 120,
                     height: 90,
                     borderRadius: 'var(--radius-sm, 6px)',
-                    background: 'var(--color-surface-sunken, #222)',
+                    backgroundColor: 'var(--color-background-surface)',
                     objectFit: 'cover',
                     border: '2px solid var(--color-border)',
                   }}

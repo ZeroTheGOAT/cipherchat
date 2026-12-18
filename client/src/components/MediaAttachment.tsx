@@ -102,37 +102,111 @@ function RegularMediaAttachment({ payload, isOutgoing, senderName }: {
         </HStack>
       ) : category === 'image' ? (
         <>
-          <VStack
-            as="button"
-            aria-label={`Open photo: ${payload.fileName}`}
-            aria-haspopup="dialog"
-            data-media-preview
-            gap={0}
-            width="100%"
-            hAlign="center"
-            vAlign="center"
-            onClick={() => setLightboxOpen(true)}
+          <div
             style={{
-              padding: 0,
-              border: 0,
+              position: 'relative',
+              width: '100%',
               borderRadius: 'var(--radius-chat)',
               overflow: 'hidden',
-              background: 'transparent',
-              cursor: 'zoom-in',
             }}
           >
-            <img
-              src={url}
-              alt={payload.caption || payload.fileName}
-              draggable={false}
+            <VStack
+              as="button"
+              aria-label={revealed ? `Open photo: ${payload.fileName}` : `Reveal blurred photo: ${payload.fileName}`}
+              aria-haspopup={revealed ? 'dialog' : undefined}
+              data-media-preview
+              gap={0}
+              width="100%"
+              hAlign="center"
+              vAlign="center"
+              onClick={() => (revealed ? setLightboxOpen(true) : setRevealed(true))}
               style={{
-                width: '100%',
-                maxHeight: '20rem',
-                objectFit: 'cover',
-                display: 'block',
+                padding: 0,
+                border: 0,
+                borderRadius: 'var(--radius-chat)',
+                overflow: 'hidden',
+                background: 'transparent',
+                cursor: revealed ? 'zoom-in' : 'pointer',
               }}
-            />
-          </VStack>
+            >
+              <img
+                src={url}
+                alt={payload.caption || payload.fileName}
+                draggable={false}
+                style={{
+                  width: '100%',
+                  maxHeight: '20rem',
+                  objectFit: 'cover',
+                  display: 'block',
+                  filter: revealed ? undefined : 'blur(22px)',
+                  transform: revealed ? undefined : 'scale(1.08)',
+                  transition: 'filter 0.2s ease, transform 0.2s ease',
+                }}
+              />
+            </VStack>
+            {!revealed && (
+              <div
+                onClick={() => setRevealed(true)}
+                style={{
+                  position: 'absolute',
+                  inset: 0,
+                  background: 'rgba(17, 17, 17, 0.55)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '8px',
+                  padding: '12px',
+                  cursor: 'pointer',
+                  color: '#ffffff',
+                }}
+              >
+                <EyeOffIcon width={20} height={20} />
+                <span style={{ fontSize: '0.82rem', fontWeight: 600 }}>
+                  {payload.sensitive ? 'Sensitive content' : 'Hidden photo'}
+                </span>
+                <span
+                  style={{
+                    fontSize: '0.75rem',
+                    padding: '4px 10px',
+                    borderRadius: '999px',
+                    background: 'rgba(255, 255, 255, 0.16)',
+                    border: '1px solid rgba(255, 255, 255, 0.28)',
+                  }}
+                >
+                  Tap to reveal
+                </span>
+              </div>
+            )}
+            {revealed && shouldBlurDefault && (
+              <button
+                type="button"
+                aria-label="Blur photo again"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setRevealed(false);
+                }}
+                style={{
+                  position: 'absolute',
+                  top: '8px',
+                  right: '8px',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                  padding: '4px 8px',
+                  borderRadius: '999px',
+                  border: '1px solid rgba(255, 255, 255, 0.22)',
+                  background: 'rgba(17, 17, 17, 0.65)',
+                  color: '#ffffff',
+                  fontSize: '0.72rem',
+                  cursor: 'pointer',
+                }}
+              >
+                <EyeIcon width={12} height={12} />
+                <span>Hide</span>
+              </button>
+            )}
+          </div>
           {lightboxOpen && (
             <MediaFullscreen
               title="Photo"
@@ -176,7 +250,7 @@ function RegularMediaAttachment({ payload, isOutgoing, senderName }: {
           padding={2}
           width="100%"
           style={{
-            border: '1px solid var(--color-border-subtle, var(--color-border))',
+            border: '1px solid var(--color-border)',
             borderRadius: 'var(--radius-md, 8px)',
             minWidth: '210px',
           }}

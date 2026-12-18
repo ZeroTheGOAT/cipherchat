@@ -169,7 +169,7 @@ export function ConversationComposer({
         width="100%"
         style={{
           borderTop: '1px solid var(--color-border)',
-          background: 'var(--color-surface)',
+          backgroundColor: 'var(--color-background-body)',
           flexShrink: 0,
         }}
       >
@@ -241,7 +241,7 @@ export function ConversationComposer({
             style={{
               border: '1px solid var(--color-border)',
               borderRadius: '10px',
-              background: 'var(--color-surface-secondary, var(--color-surface))',
+              backgroundColor: 'var(--color-background-surface)',
             }}
           >
             <HStack gap={2} align="center">

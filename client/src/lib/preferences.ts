@@ -23,17 +23,18 @@ export const CHAT_THEMES: ChatThemeSpec[] = [
     id: 'default',
     label: 'Default',
     description: 'Clean neutral surface',
-    swatch: 'var(--color-surface, #ffffff)',
+    swatch: 'var(--color-background-body)',
     style: {},
   },
   {
     id: 'grid',
     label: 'Subtle Grid',
     description: 'Fine architectural lines',
-    swatch: 'repeating-linear-gradient(0deg, rgba(128,128,128,0.12) 0 1px, transparent 1px 12px), repeating-linear-gradient(90deg, rgba(128,128,128,0.12) 0 1px, transparent 1px 12px)',
+    swatch: 'var(--color-background-body)',
     style: {
+      backgroundColor: 'var(--color-background-body)',
       backgroundImage:
-        'linear-gradient(to right, rgba(128, 128, 128, 0.08) 1px, transparent 1px), linear-gradient(to bottom, rgba(128, 128, 128, 0.08) 1px, transparent 1px)',
+        'linear-gradient(to right, rgba(128, 128, 128, 0.1) 1px, transparent 1px), linear-gradient(to bottom, rgba(128, 128, 128, 0.1) 1px, transparent 1px)',
       backgroundSize: '24px 24px',
     },
   },
@@ -41,9 +42,10 @@ export const CHAT_THEMES: ChatThemeSpec[] = [
     id: 'dots',
     label: 'Fine Dots',
     description: 'Quiet dotted texture',
-    swatch: 'radial-gradient(rgba(128,128,128,0.3) 1px, transparent 1px)',
+    swatch: 'var(--color-background-body)',
     style: {
-      backgroundImage: 'radial-gradient(rgba(128, 128, 128, 0.16) 1px, transparent 1px)',
+      backgroundColor: 'var(--color-background-body)',
+      backgroundImage: 'radial-gradient(rgba(128, 128, 128, 0.18) 1px, transparent 1px)',
       backgroundSize: '18px 18px',
     },
   },
@@ -51,27 +53,27 @@ export const CHAT_THEMES: ChatThemeSpec[] = [
     id: 'paper',
     label: 'Warm Paper',
     description: 'Soft warm tint',
-    swatch: '#f6f3ee',
+    swatch: 'light-dark(#f2ece2, #231f1a)',
     style: {
-      backgroundColor: 'rgba(214, 200, 178, 0.14)',
+      backgroundColor: 'light-dark(#f2ece2, #231f1a)',
     },
   },
   {
     id: 'slate',
     label: 'Slate',
     description: 'Cool muted stone',
-    swatch: '#eef1f4',
+    swatch: 'light-dark(#e9edf2, #1c2026)',
     style: {
-      backgroundColor: 'rgba(120, 136, 156, 0.10)',
+      backgroundColor: 'light-dark(#e9edf2, #1c2026)',
     },
   },
   {
     id: 'sage',
     label: 'Muted Sage',
     description: 'Calm botanical tint',
-    swatch: '#eef2ef',
+    swatch: 'light-dark(#e9efe9, #1b221d)',
     style: {
-      backgroundColor: 'rgba(126, 148, 132, 0.11)',
+      backgroundColor: 'light-dark(#e9efe9, #1b221d)',
     },
   },
 ];

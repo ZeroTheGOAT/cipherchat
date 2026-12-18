@@ -127,6 +127,7 @@ export function ContextLockedCard({
       style={{
         border: '1px solid var(--color-border)',
         borderRadius: '8px',
+        backgroundColor: 'var(--color-background-surface)',
         minWidth: '230px',
       }}
     >
@@ -170,7 +171,7 @@ export function ContextLockedCard({
       </HStack>
 
       {error && (
-        <Text size="sm" style={{ color: 'var(--color-text-danger, #b91c1c)' }}>
+        <Text size="sm" style={{ color: 'var(--color-text-error)' }}>
           {error}
         </Text>
       )}

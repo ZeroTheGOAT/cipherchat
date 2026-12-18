@@ -85,7 +85,7 @@ export function TimeLockCard({
           width: '100%',
           border: '1px solid var(--color-border)',
           borderRadius: '12px',
-          background: 'var(--color-surface-secondary, var(--color-surface))',
+          backgroundColor: 'var(--color-background-surface)',
         }}
       >
         <HStack gap={2} align="center" justify="between" width="100%">
@@ -168,7 +168,7 @@ export function TimeLockCard({
         )}
 
         {error && (
-          <Text size="sm" style={{ color: 'var(--color-text-danger, #b91c1c)' }}>
+          <Text size="sm" style={{ color: 'var(--color-text-error)' }}>
             {error}
           </Text>
         )}
