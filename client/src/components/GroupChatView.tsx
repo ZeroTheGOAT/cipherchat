@@ -1,110 +1,251 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Avatar } from '@astryxdesign/core/Avatar';
 import { Button } from '@astryxdesign/core/Button';
 import { ChatSystemMessage } from '@astryxdesign/core/Chat';
+import { Heading } from '@astryxdesign/core/Heading';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Spinner } from '@astryxdesign/core/Spinner';
 import { Text } from '@astryxdesign/core/Text';
+import { TextInput } from '@astryxdesign/core/TextInput';
+import { previewTextForPayload } from '@relayview/shared/payload';
 import { controller, useAppState, useGroup } from '../state/app.tsx';
-import { UsersIcon } from './Icons.tsx';
+import { getChatThemeSpec } from '../lib/preferences.ts';
+import {
+  ChevronDownIcon,
+  ChevronUpIcon,
+  PaletteIcon,
+  SearchIcon,
+  UsersIcon,
+  XIcon,
+} from './Icons.tsx';
 import { ConversationComposer } from './ConversationComposer.tsx';
 import { ConversationPane, ConversationTranscript } from './ConversationPane.tsx';
 import { ReplyMessage, useReplyDraft } from './ReplyMessage.tsx';
 import { MediaAttachment } from './MediaAttachment.tsx';
 import { GroupInfoDialog } from './GroupInfoDialog.tsx';
+import { ChatThemeDialog } from './ChatThemeDialog.tsx';
 
 export function GroupChatView({ groupId, isMobile }: { groupId: string; isMobile: boolean }) {
-  const group = useGroup(groupId);
-  const state = useAppState();
   const navigate = useNavigate();
+  const state = useAppState();
+  const group = useGroup(groupId);
   const [infoOpen, setInfoOpen] = useState(false);
-  const { composerRef, reply, cancelReply, selectReply } = useReplyDraft();
+  const [themeOpen, setThemeOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchIdx, setSearchIdx] = useState(0);
+  const [highlightedId, setHighlightedId] = useState<string | null>(null);
+  const { reply, composerRef, cancelReply, selectReply } = useReplyDraft();
 
-  const messages = useMemo(() => group?.messages ?? [], [group?.messages]);
-  const messagesById = useMemo(() => new Map(messages.map((message) => [message.messageId, message])), [messages]);
-  const typingUsers = state.typingByChat[groupId] ?? [];
+  const messagesById = useMemo(
+    () => new Map((group?.messages ?? []).map((m) => [m.messageId, m])),
+    [group?.messages],
+  );
 
-  if (!group) {
-    return (
-      <VStack width="100%" height="100dvh" padding={6} hAlign="center" align="center">
-        <Spinner label="Loading group…" />
-      </VStack>
-    );
+  const searchMatches = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q || !group) return [];
+    return group.messages
+      .filter((m) => {
+        const text = m.payload ? previewTextForPayload(m.payload) : (m.plaintext ?? '');
+        return text.toLowerCase().includes(q);
+      })
+      .map((m) => m.messageId);
+  }, [searchQuery, group]);
+
+  useEffect(() => {
+    setSearchIdx(0);
+  }, [searchQuery]);
+
+  function jumpToMessage(messageId: string) {
+    const el = document.querySelector(`[data-message-id="${messageId}"]`);
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    setHighlightedId(messageId);
+    setTimeout(() => {
+      setHighlightedId((prev) => (prev === messageId ? null : prev));
+    }, 1800);
   }
 
-  const memberNames = group.summary.members.map((m) => m.user.username).join(', ');
+  useEffect(() => {
+    if (searchOpen && searchMatches.length > 0) {
+      const target = searchMatches[searchIdx % searchMatches.length];
+      if (target) jumpToMessage(target);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchIdx, searchMatches.length, searchOpen]);
+
+  if (!group) return null;
+
+  const typingUsers = (state.typingByChat[groupId] ?? []).map((t) => t.username);
   const subtitle =
     typingUsers.length > 0
-      ? `${typingUsers.map((t) => t.username).join(', ')} typing…`
-      : memberNames;
+      ? `${typingUsers.join(', ')} typing…`
+      : `${group.summary.members.length} members`;
+  const currentTheme = state.chatThemes[groupId] ?? 'default';
+  const themeStyle = getChatThemeSpec(currentTheme).style;
+  const latest = group.messages[group.messages.length - 1];
 
   return (
     <ConversationPane isMobile={isMobile}>
       <HStack
         padding={3}
-        gap={3}
+        justify="between"
         align="center"
         width="100%"
-        style={{ flexShrink: 0, borderBlockEnd: '1px solid var(--color-border)' }}
+        style={{ borderBottom: '1px solid var(--color-border)', flexShrink: 0 }}
       >
-        {isMobile && <Button variant="ghost" size="sm" label="← Back" onClick={() => navigate('/')} />}
-        <Avatar name={group.summary.name} shape="rounded" size="md" onClick={() => setInfoOpen(true)} />
-        <VStack gap={0} hAlign="start" style={{ flex: 1, minWidth: 0 }}>
-          <Text type="large">{group.summary.name}</Text>
-          <Text type="supporting" size="sm" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100%' }}>
-            {subtitle}
-          </Text>
-        </VStack>
-        <IconButton
-          label="Group members"
-          variant="ghost"
-          icon={<UsersIcon />}
-          onClick={() => setInfoOpen(true)}
-        />
+        <HStack gap={2} align="center">
+          {isMobile && <Button variant="ghost" size="sm" label="Back" onClick={() => navigate('/')} />}
+          <Avatar name={group.summary.name} size="sm" />
+          <VStack gap={0} hAlign="start">
+            <Heading level={3}>{group.summary.name}</Heading>
+            <Text type="supporting" size="sm">{subtitle}</Text>
+          </VStack>
+        </HStack>
+
+        <HStack gap={1} align="center">
+          <IconButton
+            variant={searchOpen ? 'secondary' : 'ghost'}
+            size="sm"
+            label="Search in group"
+            icon={<SearchIcon />}
+            onClick={() => {
+              setSearchOpen((o) => !o);
+              setSearchQuery('');
+            }}
+          />
+          <IconButton
+            variant="ghost"
+            size="sm"
+            label="Group background theme"
+            icon={<PaletteIcon />}
+            onClick={() => setThemeOpen(true)}
+          />
+          <IconButton
+            variant="ghost"
+            size="sm"
+            label="Group info"
+            icon={<UsersIcon />}
+            onClick={() => setInfoOpen(true)}
+          />
+        </HStack>
       </HStack>
 
+      {searchOpen && (
+        <HStack
+          gap={2}
+          paddingInline={3}
+          paddingBlock={2}
+          align="center"
+          width="100%"
+          style={{ borderBottom: '1px solid var(--color-border)', flexShrink: 0 }}
+        >
+          <div style={{ flex: 1 }}>
+            <TextInput
+              label="Search messages"
+              isLabelHidden
+              placeholder="Search messages in this group…"
+              value={searchQuery}
+              onChange={setSearchQuery}
+            />
+          </div>
+          {searchQuery.trim() && (
+            <Text type="supporting" size="sm" style={{ whiteSpace: 'nowrap' }}>
+              {searchMatches.length === 0
+                ? '0 matches'
+                : `${(searchIdx % searchMatches.length) + 1} / ${searchMatches.length}`}
+            </Text>
+          )}
+          <IconButton
+            variant="ghost"
+            size="sm"
+            label="Previous match"
+            icon={<ChevronUpIcon />}
+            isDisabled={searchMatches.length === 0}
+            onClick={() => setSearchIdx((i) => (i - 1 + searchMatches.length) % searchMatches.length)}
+          />
+          <IconButton
+            variant="ghost"
+            size="sm"
+            label="Next match"
+            icon={<ChevronDownIcon />}
+            isDisabled={searchMatches.length === 0}
+            onClick={() => setSearchIdx((i) => (i + 1) % searchMatches.length)}
+          />
+          <IconButton
+            variant="ghost"
+            size="sm"
+            label="Close search"
+            icon={<XIcon />}
+            onClick={() => {
+              setSearchOpen(false);
+              setSearchQuery('');
+            }}
+          />
+        </HStack>
+      )}
+
       <ConversationTranscript
-        latest={messages.at(-1)}
+        latest={latest}
+        themeStyle={themeStyle}
         composer={
           <ConversationComposer
             composerRef={composerRef}
             reply={reply}
             onCancelReply={cancelReply}
             onTyping={() => controller.notifyTyping(groupId, true)}
-            onSend={(value, replyToId, file, viewOnce, durationSeconds) => file
-              ? controller.sendGroupMedia(groupId, file, value, replyToId, viewOnce, durationSeconds)
-              : controller.sendGroup(groupId, value, replyToId)}
+            onSend={(text, replyToId, file, viewOnce, durationSeconds) =>
+              file
+                ? controller.sendGroupMedia(groupId, file, text, replyToId, viewOnce, durationSeconds)
+                : controller.sendGroup(groupId, text, replyToId)
+            }
           />
         }
       >
-        {!group.messagesLoaded && <ChatSystemMessage>Loading…</ChatSystemMessage>}
-        {group.messagesLoaded && messages.length === 0 && (
-          <ChatSystemMessage>End-to-end encrypted</ChatSystemMessage>
+        {!group.messagesLoaded ? (
+          <HStack justify="center" padding={4}>
+            <Spinner label="Decrypting messages…" />
+          </HStack>
+        ) : group.messages.length === 0 ? (
+          <ChatSystemMessage>Group messages are end-to-end encrypted with Sender Keys.</ChatSystemMessage>
+        ) : (
+          group.messages.map((m) => (
+            <ReplyMessage
+              key={m.messageId}
+              message={m}
+              quoted={m.payload?.replyToId ? messagesById.get(m.payload.replyToId) : undefined}
+              onReply={selectReply}
+              onJumpToMessage={jumpToMessage}
+              onEdit={(id, nextText) => controller.editGroupMessage(groupId, id, nextText)}
+              onDelete={(id) => controller.deleteGroupMessage(groupId, id)}
+              onToggleReaction={(id, emoji) => controller.toggleGroupReaction(groupId, id, emoji)}
+              currentUserId={state.user?.id}
+              isHighlighted={highlightedId === m.messageId}
+              name={m.direction === 'in' ? m.senderUsername : undefined}
+            >
+              {m.payload?.kind === 'media' ? (
+                <MediaAttachment
+                  payload={m.payload}
+                  isOutgoing={m.direction === 'out'}
+                  senderName={m.direction === 'out' ? 'You' : (m.senderUsername ?? 'Member')}
+                />
+              ) : (
+                m.plaintext ?? 'Unable to decrypt message'
+              )}
+            </ReplyMessage>
+          ))
         )}
-        {messages.map((message) => (
-          <ReplyMessage
-            key={message.messageId}
-            message={message}
-            quoted={message.payload?.replyToId ? messagesById.get(message.payload.replyToId) : undefined}
-            onReply={selectReply}
-            name={message.direction === 'in' ? message.senderUsername : undefined}
-          >
-            {message.payload?.kind === 'media' ? (
-              <MediaAttachment
-                payload={message.payload}
-                isOutgoing={message.direction === 'out'}
-                senderName={message.direction === 'out' ? state.user?.username ?? 'You' : message.senderUsername ?? 'Unknown'}
-              />
-            ) : (
-              message.plaintext ?? 'Message could not be decrypted'
-            )}
-          </ReplyMessage>
-        ))}
       </ConversationTranscript>
 
       <GroupInfoDialog groupId={groupId} isOpen={infoOpen} onClose={() => setInfoOpen(false)} />
+      <ChatThemeDialog
+        isOpen={themeOpen}
+        currentTheme={currentTheme}
+        onSelect={(t) => controller.setChatTheme(groupId, t)}
+        onClose={() => setThemeOpen(false)}
+      />
     </ConversationPane>
   );
 }

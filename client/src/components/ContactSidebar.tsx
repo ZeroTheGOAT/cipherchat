@@ -1,19 +1,22 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Avatar, AvatarStatusDot } from '@astryxdesign/core/Avatar';
 import { Banner } from '@astryxdesign/core/Banner';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { Heading } from '@astryxdesign/core/Heading';
+import { IconButton } from '@astryxdesign/core/IconButton';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { List, ListItem } from '@astryxdesign/core/List';
 import { MoreMenu } from '@astryxdesign/core/MoreMenu';
 import { Tab, TabList } from '@astryxdesign/core/TabList';
 import { Text } from '@astryxdesign/core/Text';
-import { useAppState } from '../state/app.tsx';
+import { TextInput } from '@astryxdesign/core/TextInput';
+import { controller, useAppState } from '../state/app.tsx';
 import { InviteButton } from './InviteButton.tsx';
 import { AddContactDialog } from './AddContactDialog.tsx';
 import { CreateGroupDialog } from './CreateGroupDialog.tsx';
 import { ProfileDialog } from './ProfileDialog.tsx';
+import { CypherChatLogo, PinIcon, PlusIcon, SearchIcon, XIcon } from './Icons.tsx';
 import type { ChatState, GroupState } from '../lib/controller.ts';
 
 function sidebarTime(at: number): string {
@@ -55,12 +58,47 @@ export function ContactSidebar({ isMobile = false }: { isMobile?: boolean }) {
   const [groupOpen, setGroupOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [tab, setTab] = useState<'all' | 'chats' | 'groups'>('all');
+  const [query, setQuery] = useState('');
 
   const showChats = tab === 'all' || tab === 'chats';
   const showGroups = tab === 'all' || tab === 'groups';
+  const pinnedSet = useMemo(() => new Set(state.pinnedChats), [state.pinnedChats]);
+  const q = query.trim().toLowerCase();
 
-  const visibleChats = showChats ? state.chats : [];
-  const visibleGroups = showGroups ? state.groups : [];
+  const visibleChats = useMemo(() => {
+    if (!showChats) return [];
+    const filtered = q
+      ? state.chats.filter(
+          (c) =>
+            c.summary.peer.username.toLowerCase().includes(q) ||
+            (c.preview?.text ?? '').toLowerCase().includes(q),
+        )
+      : state.chats;
+    return [...filtered].sort((a, b) => {
+      const aPin = pinnedSet.has(a.summary.chatId) ? 1 : 0;
+      const bPin = pinnedSet.has(b.summary.chatId) ? 1 : 0;
+      if (aPin !== bPin) return bPin - aPin;
+      return (b.preview?.at ?? 0) - (a.preview?.at ?? 0);
+    });
+  }, [showChats, state.chats, q, pinnedSet]);
+
+  const visibleGroups = useMemo(() => {
+    if (!showGroups) return [];
+    const filtered = q
+      ? state.groups.filter(
+          (g) =>
+            g.summary.name.toLowerCase().includes(q) ||
+            (g.preview?.text ?? '').toLowerCase().includes(q),
+        )
+      : state.groups;
+    return [...filtered].sort((a, b) => {
+      const aPin = pinnedSet.has(a.summary.groupId) ? 1 : 0;
+      const bPin = pinnedSet.has(b.summary.groupId) ? 1 : 0;
+      if (aPin !== bPin) return bPin - aPin;
+      return (b.preview?.at ?? 0) - (a.preview?.at ?? 0);
+    });
+  }, [showGroups, state.groups, q, pinnedSet]);
+
   const totalVisible = visibleChats.length + visibleGroups.length;
 
   return (
@@ -70,7 +108,10 @@ export function ContactSidebar({ isMobile = false }: { isMobile?: boolean }) {
       height="100dvh"
       maxWidth={isMobile ? undefined : 360}
       gap={0}
-      style={isMobile ? undefined : { borderInlineEnd: '1px solid var(--color-border)' }}
+      style={{
+        position: 'relative',
+        ...(isMobile ? {} : { borderInlineEnd: '1px solid var(--color-border)' }),
+      }}
     >
       <HStack padding={4} justify="between" align="center" width="100%">
         <HStack gap={3} align="center">
@@ -80,24 +121,54 @@ export function ContactSidebar({ isMobile = false }: { isMobile?: boolean }) {
             onClick={() => setAccountOpen(true)}
           />
           <VStack gap={0} hAlign="start">
-            <Heading level={2}>CipherChat</Heading>
+            <HStack gap={1} align="center">
+              <CypherChatLogo size={18} />
+              <Heading level={2}>CypherChat</Heading>
+            </HStack>
             <Text type="supporting" size="sm">
               @{state.user?.username ?? ''}
             </Text>
           </VStack>
         </HStack>
-        <InviteButton renderTrigger={(openInvite) => (
-          <MoreMenu
-            label="Chat actions"
-            alignment="end"
-            items={[
-              { label: 'Invite', onClick: openInvite },
-              { label: 'Add contact', onClick: () => setAddOpen(true) },
-              { label: 'Create group', onClick: () => setGroupOpen(true) },
-            ]}
-          />
-        )} />
+        <InviteButton
+          renderTrigger={(openInvite) => (
+            <MoreMenu
+              label="Chat actions"
+              alignment="end"
+              items={[
+                { label: 'Invite link', onClick: openInvite },
+                { label: 'Add contact', onClick: () => setAddOpen(true) },
+                { label: 'Create group', onClick: () => setGroupOpen(true) },
+                { label: 'Profile & Settings', onClick: () => setAccountOpen(true) },
+              ]}
+            />
+          )}
+        />
       </HStack>
+
+      {/* Search bar */}
+      <div style={{ padding: '0 16px 10px', width: '100%' }}>
+        <HStack gap={1} align="center" width="100%">
+          <SearchIcon width={15} height={15} style={{ opacity: 0.6, flexShrink: 0 }} />
+          <div style={{ flex: 1 }}>
+            <TextInput
+              label="Search chats" isLabelHidden
+              placeholder="Search chats…"
+              value={query}
+              onChange={setQuery}
+            />
+          </div>
+          {query && (
+            <IconButton
+              variant="ghost"
+              size="sm"
+              label="Clear search"
+              icon={<XIcon width={15} height={15} />}
+              onClick={() => setQuery('')}
+            />
+          )}
+        </HStack>
+      </div>
 
       {!state.socketConnected && state.chatsLoaded && (
         <VStack padding={2} width="100%">
@@ -112,13 +183,15 @@ export function ContactSidebar({ isMobile = false }: { isMobile?: boolean }) {
       </TabList>
 
       {totalVisible === 0 ? (
-        <EmptyState title={tab === 'groups' ? 'No groups yet' : 'No chats yet'} />
+        <EmptyState title={q ? 'No matching chats' : tab === 'groups' ? 'No groups yet' : 'No chats yet'} />
       ) : (
-        <VStack isScrollable padding={2} gap={1} width="100%" style={{ flex: 1 }}>
+        <VStack isScrollable padding={2} gap={1} width="100%" style={{ flex: 1, paddingBottom: '76px' }}>
           <List>
             {visibleChats.map((c) => {
               const online = !!state.presence[c.summary.peer.id]?.online;
               const isTyping = (state.typingByChat[c.summary.chatId]?.length ?? 0) > 0;
+              const isPinned = pinnedSet.has(c.summary.chatId);
+              const unread = state.unreadCounts[c.summary.chatId] ?? 0;
               return (
                 <ListItem
                   key={c.summary.chatId}
@@ -133,11 +206,54 @@ export function ContactSidebar({ isMobile = false }: { isMobile?: boolean }) {
                     />
                   }
                   endContent={
-                    c.preview ? (
-                      <Text type="supporting" size="sm">
-                        {sidebarTime(c.preview.at)}
-                      </Text>
-                    ) : undefined
+                    <HStack gap={1} align="center">
+                      <VStack gap={1} hAlign="end">
+                        {c.preview && (
+                          <Text type="supporting" size="sm">
+                            {sidebarTime(c.preview.at)}
+                          </Text>
+                        )}
+                        <HStack gap={1} align="center">
+                          {isPinned && <PinIcon width={12} height={12} style={{ opacity: 0.6 }} />}
+                          {unread > 0 && (
+                            <span
+                              aria-label={`${unread} unread`}
+                              style={{
+                                minWidth: '18px',
+                                height: '18px',
+                                padding: '0 5px',
+                                borderRadius: '999px',
+                                background: 'var(--color-text-primary, #111)',
+                                color: 'var(--color-surface, #fff)',
+                                fontSize: '0.7rem',
+                                fontWeight: 600,
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                              }}
+                            >
+                              {unread > 99 ? '99+' : unread}
+                            </span>
+                          )}
+                        </HStack>
+                      </VStack>
+                      <div onClick={(e) => e.stopPropagation()}>
+                        <MoreMenu
+                          label={`Options for ${c.summary.peer.username}`}
+                          alignment="end"
+                          items={[
+                            {
+                              label: isPinned ? 'Unpin chat' : 'Pin chat',
+                              onClick: () => controller.togglePinChat(c.summary.chatId),
+                            },
+                            {
+                              label: 'Block user',
+                              onClick: () => void controller.blockUser({ userId: c.summary.peer.id }),
+                            },
+                          ]}
+                        />
+                      </div>
+                    </HStack>
                   }
                   isSelected={activeChatId === c.summary.chatId}
                   onClick={() => navigate(`/chat/${c.summary.chatId}`)}
@@ -147,19 +263,60 @@ export function ContactSidebar({ isMobile = false }: { isMobile?: boolean }) {
 
             {visibleGroups.map((g) => {
               const typingNames = (state.typingByChat[g.summary.groupId] ?? []).map((t) => t.username);
+              const isPinned = pinnedSet.has(g.summary.groupId);
+              const unread = state.unreadCounts[g.summary.groupId] ?? 0;
               return (
                 <ListItem
                   key={g.summary.groupId}
                   itemKey={g.summary.groupId}
                   label={g.summary.name}
                   description={groupPreviewLine(g, typingNames)}
-                  startContent={<Avatar name={g.summary.name} shape="rounded" size="md" />}
+                  startContent={<Avatar name={g.summary.name} size="md" />}
                   endContent={
-                    g.preview ? (
-                      <Text type="supporting" size="sm">
-                        {sidebarTime(g.preview.at)}
-                      </Text>
-                    ) : undefined
+                    <HStack gap={1} align="center">
+                      <VStack gap={1} hAlign="end">
+                        {g.preview && (
+                          <Text type="supporting" size="sm">
+                            {sidebarTime(g.preview.at)}
+                          </Text>
+                        )}
+                        <HStack gap={1} align="center">
+                          {isPinned && <PinIcon width={12} height={12} style={{ opacity: 0.6 }} />}
+                          {unread > 0 && (
+                            <span
+                              aria-label={`${unread} unread`}
+                              style={{
+                                minWidth: '18px',
+                                height: '18px',
+                                padding: '0 5px',
+                                borderRadius: '999px',
+                                background: 'var(--color-text-primary, #111)',
+                                color: 'var(--color-surface, #fff)',
+                                fontSize: '0.7rem',
+                                fontWeight: 600,
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                              }}
+                            >
+                              {unread > 99 ? '99+' : unread}
+                            </span>
+                          )}
+                        </HStack>
+                      </VStack>
+                      <div onClick={(e) => e.stopPropagation()}>
+                        <MoreMenu
+                          label={`Options for ${g.summary.name}`}
+                          alignment="end"
+                          items={[
+                            {
+                              label: isPinned ? 'Unpin group' : 'Pin group',
+                              onClick: () => controller.togglePinChat(g.summary.groupId),
+                            },
+                          ]}
+                        />
+                      </div>
+                    </HStack>
                   }
                   isSelected={activeGroupId === g.summary.groupId}
                   onClick={() => navigate(`/group/${g.summary.groupId}`)}
@@ -169,6 +326,32 @@ export function ContactSidebar({ isMobile = false }: { isMobile?: boolean }) {
           </List>
         </VStack>
       )}
+
+      {/* Floating New Chat button */}
+      <button
+        type="button"
+        aria-label="New chat"
+        title="New chat"
+        onClick={() => setAddOpen(true)}
+        style={{
+          position: 'absolute',
+          right: '16px',
+          bottom: '18px',
+          width: '48px',
+          height: '48px',
+          borderRadius: '50%',
+          border: '1px solid var(--color-border)',
+          background: 'var(--color-text-primary, #111)',
+          color: 'var(--color-surface, #fff)',
+          display: 'inline-flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          cursor: 'pointer',
+          boxShadow: '0 4px 12px rgba(0, 0, 0, 0.14)',
+        }}
+      >
+        <PlusIcon width={20} height={20} />
+      </button>
 
       <AddContactDialog isOpen={addOpen} onClose={() => setAddOpen(false)} />
       <CreateGroupDialog isOpen={groupOpen} onClose={() => setGroupOpen(false)} />

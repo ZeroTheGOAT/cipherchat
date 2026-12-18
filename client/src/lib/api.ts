@@ -4,6 +4,10 @@
  */
 
 import type {
+  BlockedUser,
+  DeviceSession,
+  TimeLockRecord,
+  WebAuthnCredentialInfo,
   ChatSummary,
   GroupSummary,
   InvitePreview,
@@ -47,7 +51,76 @@ async function call<T>(path: string, opts: { method?: string; body?: unknown; ke
 
 export const api = {
   signup: (userId: string, username: string, password: string, keyBundle: PublicKeyBundle) =>
-    call<{ user: SessionUser }>('/api/signup', { method: 'POST', body: { userId, username, password, keyBundle } }),
+    call<{ user: SessionUser; recoveryKeys: string[] }>('/api/signup', { method: 'POST', body: { userId, username, password, keyBundle } }),
+  recoverAccount: (username: string, recoveryKey: string, newPassword: string) =>
+    call<{ user: SessionUser; remainingKeys: number }>('/api/recover', {
+      method: 'POST',
+      body: { username, recoveryKey, newPassword },
+    }),
+  regenerateRecoveryKeys: (password: string) =>
+    call<{ recoveryKeys: string[]; remainingKeys: number }>('/api/me/recovery-keys/regenerate', {
+      method: 'POST',
+      body: { password },
+    }),
+  updatePrivacy: (patch: { stealthMode?: boolean; readReceiptsEnabled?: boolean; autoBlurImages?: boolean }) =>
+    call<{ user: SessionUser }>('/api/me/privacy', { method: 'PATCH', body: patch }),
+  listBlocked: () => call<{ blocked: BlockedUser[] }>('/api/me/blocked'),
+  blockUser: (target: { userId?: string; username?: string }) =>
+    call<{ blocked: BlockedUser }>('/api/me/blocked', { method: 'POST', body: target }),
+  unblockUser: (userId: string) =>
+    call<{ ok: boolean }>(`/api/me/blocked/${encodeURIComponent(userId)}`, { method: 'DELETE' }),
+  listSessions: () => call<{ sessions: DeviceSession[] }>('/api/me/sessions'),
+  revokeSession: (sessionId: string) =>
+    call<{ ok: boolean }>(`/api/me/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' }),
+  revokeOtherSessions: () =>
+    call<{ ok: boolean; revoked: number }>('/api/me/sessions/revoke-others', { method: 'POST', body: {} }),
+  webauthnListCredentials: () => call<{ credentials: WebAuthnCredentialInfo[] }>('/api/webauthn/credentials'),
+  webauthnDeleteCredential: (id: string) =>
+    call<{ ok: boolean }>(`/api/webauthn/credentials/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  webauthnRegisterOptions: () =>
+    call<{
+      challenge: string;
+      rp: { name: string; id: string };
+      user: { id: string; name: string; displayName: string };
+      pubKeyCredParams: { type: string; alg: number }[];
+      authenticatorSelection: Record<string, string>;
+      timeout: number;
+      excludeCredentials: { type: string; id: string }[];
+    }>('/api/webauthn/register/options', { method: 'POST', body: {} }),
+  webauthnRegisterVerify: (body: {
+    credentialId: string;
+    clientDataJSON: string;
+    authenticatorData: string;
+    publicKeySpki: string;
+    transports: string[];
+    label: string;
+  }) => call<{ credential: WebAuthnCredentialInfo }>('/api/webauthn/register/verify', { method: 'POST', body }),
+  webauthnLoginOptions: (username: string) =>
+    call<{
+      challenge: string;
+      rpId: string;
+      timeout: number;
+      userVerification: string;
+      allowCredentials: { type: string; id: string; transports?: string[] }[];
+    }>('/api/webauthn/login/options', { method: 'POST', body: { username } }),
+  webauthnLoginVerify: (body: {
+    credentialId: string;
+    clientDataJSON: string;
+    authenticatorData: string;
+    signature: string;
+  }) => call<{ user: SessionUser }>('/api/webauthn/login/verify', { method: 'POST', body }),
+  createTimeLock: (chatId: string, envelope: Envelope, unlockAt: string, expiresAt?: string | null) =>
+    call<{ timeLock: TimeLockRecord }>(`/api/chats/${encodeURIComponent(chatId)}/timelock`, {
+      method: 'POST',
+      body: { envelope, unlockAt, expiresAt: expiresAt ?? null },
+    }),
+  listTimeLocks: (chatId?: string) =>
+    call<{ timeLocks: TimeLockRecord[] }>(chatId ? `/api/timelocks?chatId=${encodeURIComponent(chatId)}` : '/api/timelocks'),
+  openTimeLock: (messageId: string) =>
+    call<{ envelope: Envelope; timeLock: TimeLockRecord }>(`/api/timelocks/${encodeURIComponent(messageId)}/open`, {
+      method: 'POST',
+      body: {},
+    }),
   login: (username: string, password: string) =>
     call<{ user: SessionUser }>('/api/login', { method: 'POST', body: { username, password } }),
   logout: () => call<{ ok: boolean }>('/api/logout', { method: 'POST', body: {} }),

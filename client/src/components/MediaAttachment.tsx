@@ -4,10 +4,10 @@ import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Spinner } from '@astryxdesign/core/Spinner';
 import { Text } from '@astryxdesign/core/Text';
 import { formatFileSize, mediaCategory, type MediaPayload } from '@relayview/shared/payload';
-import { controller } from '../lib/controller.ts';
+import { controller, useAppState } from '../state/app.tsx';
 import { loadDecryptedMedia, type AudioSummary } from '../lib/media-cache.ts';
 import { AudioMessagePlayer } from './AudioMessagePlayer.tsx';
-import { DownloadIcon, FileIcon } from './Icons.tsx';
+import { DownloadIcon, EyeIcon, EyeOffIcon, FileIcon } from './Icons.tsx';
 import { fullMediaStyle, MediaFullscreen } from './MediaFullscreen.tsx';
 import { ViewOnceAttachment } from './ViewOnceAttachment.tsx';
 
@@ -33,7 +33,12 @@ function RegularMediaAttachment({ payload, isOutgoing, senderName }: {
 }) {
   const [url, setUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
+  const state = useAppState();
   const [lightboxOpen, setLightboxOpen] = useState(false);
+  const shouldBlurDefault =
+    mediaCategory(payload.mimeType) === 'image' &&
+    (payload.sensitive === true || (!isOutgoing && (state.user?.autoBlurImages ?? true)));
+  const [revealed, setRevealed] = useState(!shouldBlurDefault);
   const [audio, setAudio] = useState<AudioSummary>();
   const [listened, setListened] = useState(false);
   const playbackReported = useRef(false);
@@ -182,9 +187,17 @@ function RegularMediaAttachment({ payload, isOutgoing, senderName }: {
               {payload.fileName}
             </Text>
             <Text type="supporting" size="sm">
-              {formatFileSize(payload.size)}
+              {(payload.fileName.includes('.') ? payload.fileName.split('.').pop()?.toUpperCase() : 'FILE') || 'FILE'} · {formatFileSize(payload.size)}
             </Text>
           </VStack>
+          {(payload.mimeType === 'application/pdf' || payload.mimeType.startsWith('text/')) && (
+            <Button
+              variant="ghost"
+              size="sm"
+              label="Preview"
+              onClick={() => window.open(url, '_blank', 'noopener,noreferrer')}
+            />
+          )}
           <Button
             variant="ghost"
             size="sm"

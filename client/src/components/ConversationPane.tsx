@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react';
 import { ChatLayoutScrollButton, ChatMessageList, useChatStreamScroll } from '@astryxdesign/core/Chat';
 import { VStack } from '@astryxdesign/core/Layout';
 import type { DisplayMessage } from '../lib/controller.ts';
@@ -26,9 +26,10 @@ export function ConversationPane({ isMobile, children }: { isMobile: boolean; ch
   );
 }
 
-export function ConversationTranscript({ latest, composer, children }: {
+export function ConversationTranscript({ latest, composer, themeStyle, children }: {
   latest?: DisplayMessage;
   composer: ReactNode;
+  themeStyle?: CSSProperties;
   children: ReactNode;
 }) {
   const scrollRef = useRef<HTMLElement>(null);
@@ -52,7 +53,7 @@ export function ConversationTranscript({ latest, composer, children }: {
   }, [isLocked, scrollToBottom]);
 
   return (
-    <VStack width="100%" gap={0} style={{ flex: 1, minHeight: 0 }}>
+    <VStack width="100%" gap={0} style={{ flex: 1, minHeight: 0, ...themeStyle }}>
       <VStack
         ref={scrollRef}
         isScrollable

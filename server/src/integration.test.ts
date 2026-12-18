@@ -8,6 +8,7 @@
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { rm } from 'node:fs/promises';
+import { createHash, generateKeyPairSync, sign as cryptoSign } from 'node:crypto';
 import { io as socketConnect, type Socket } from 'socket.io-client';
 import { createRelayServer, type RunningServer } from './app.ts';
 import { loadConfig } from './config.ts';
@@ -894,5 +895,305 @@ describe('realtime presence, typing, read receipts, WebRTC signaling & LAN info'
       bobSocket.close();
       aliceSocket.close();
     }
+  });
+});
+
+
+async function buildEnvelope(
+  from: TestAccount,
+  to: TestAccount,
+  chatId: string,
+  plaintext: string,
+): Promise<Envelope> {
+  const peerPub = await importEcdhPublicKey(to.bundle.ecdhPub);
+  const key = await deriveDirectionKey(from.keys.ecdh.privateKey, peerPub, chatId, from.userId, to.userId);
+  const parts = { chatId, senderId: from.userId, messageId: newUuid(), clientSentAt: Date.now() };
+  const { iv, ciphertext } = await encryptMessage(key, parts, plaintext);
+  return makeEnvelope({ ...parts, iv }, ciphertext);
+}
+
+describe('Feature upgrades: recovery keys, time-locks, privacy, blocking, sessions & WebAuthn', () => {
+  it('issues recovery keys on signup, allows one-time account recovery, and regenerates keys', async () => {
+    const userId = newUuid();
+    const uname = `rec_${++nameCounter}`;
+    const keys = await generateAccountKeys();
+    const bundle = await buildKeyBundle(userId, keys);
+
+    const up = await api('/api/signup', {
+      body: { userId, username: uname, password: 'initial-password', keyBundle: bundle },
+    });
+    expect(up.status).toBe(200);
+    const recoveryKeys = up.json?.['recoveryKeys'] as string[];
+    expect(Array.isArray(recoveryKeys)).toBe(true);
+    expect(recoveryKeys.length).toBe(8);
+    expect(recoveryKeys[0]).toMatch(/^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+
+    // Wrong recovery key is rejected
+    const bad = await api('/api/recover', {
+      body: { username: uname, recoveryKey: 'AAAA-BBBB-CCCC-DDDD', newPassword: 'new-password-123' },
+    });
+    expect(bad.status).toBe(401);
+
+    // Valid recovery key resets password and consumes key
+    const ok = await api('/api/recover', {
+      body: { username: uname, recoveryKey: recoveryKeys[0], newPassword: 'new-password-123' },
+    });
+    expect(ok.status).toBe(200);
+    expect(ok.json?.['remainingKeys']).toBe(7);
+    const recoveredCookie = (ok.setCookie ?? '').split(';')[0]!;
+
+    // Reusing the same recovery key is rejected
+    const reuse = await api('/api/recover', {
+      body: { username: uname, recoveryKey: recoveryKeys[0], newPassword: 'another-password' },
+    });
+    expect(reuse.status).toBe(401);
+
+    // Login with new password works
+    const login = await api('/api/login', {
+      body: { username: uname, password: 'new-password-123' },
+    });
+    expect(login.status).toBe(200);
+
+    // Regenerating keys invalidates old keys and issues 8 fresh ones
+    const regen = await api('/api/me/recovery-keys/regenerate', {
+      cookie: recoveredCookie,
+      body: { password: 'new-password-123' },
+    });
+    expect(regen.status).toBe(200);
+    const newKeys = regen.json?.['recoveryKeys'] as string[];
+    expect(newKeys.length).toBe(8);
+
+    const oldKeyAfterRegen = await api('/api/recover', {
+      body: { username: uname, recoveryKey: recoveryKeys[1], newPassword: 'password-999' },
+    });
+    expect(oldKeyAfterRegen.status).toBe(401);
+  });
+
+  it('enforces time-locked messaging unlock_at, real-time open notification, and expiry notification', async () => {
+    const alice = await signup();
+    const bob = await signup();
+    const chatId = await befriend(alice, bob);
+
+    const aliceSocket: Socket = socketConnect(base, {
+      extraHeaders: { cookie: alice.cookie },
+      transports: ['websocket'],
+    });
+    await new Promise<void>((resolve) => aliceSocket.once('connect', () => resolve()));
+
+    try {
+      // 1. Future time-lock: recipient cannot open before unlock_at and does not receive ciphertext
+      const futureEnv = await buildEnvelope(alice, bob, chatId, 'Future secret');
+      const unlockFuture = new Date(Date.now() + 60_000).toISOString();
+      const createdFuture = await api(`/api/chats/${chatId}/timelock`, {
+        cookie: alice.cookie,
+        body: { envelope: futureEnv, unlockAt: unlockFuture },
+      });
+      expect(createdFuture.status).toBe(201);
+
+      const bobList = await api(`/api/timelocks?chatId=${chatId}`, { cookie: bob.cookie });
+      expect(bobList.status).toBe(200);
+      const bobItem = (bobList.json?.['timeLocks'] as Array<Record<string, unknown>>).find(
+        (t) => t['messageId'] === futureEnv.messageId,
+      );
+      expect(bobItem?.['state']).toBe('locked');
+      expect(bobItem?.['envelope']).toBeUndefined();
+
+      const earlyOpen = await api(`/api/timelocks/${futureEnv.messageId}/open`, {
+        method: 'POST',
+        cookie: bob.cookie,
+        body: {},
+      });
+      expect(earlyOpen.status).toBe(403);
+      expect(earlyOpen.json?.['error']).toBe('still_locked');
+
+      // 2. Unlocked time-lock: opening returns envelope & immediately notifies sender via Socket.IO
+      const openEnv = await buildEnvelope(alice, bob, chatId, 'Open me now');
+      const unlockPast = new Date(Date.now() - 5_000).toISOString();
+      const createdOpen = await api(`/api/chats/${chatId}/timelock`, {
+        cookie: alice.cookie,
+        body: { envelope: openEnv, unlockAt: unlockPast },
+      });
+      expect(createdOpen.status).toBe(201);
+
+      const openedEvtP = new Promise<{ messageId: string; event: string; openedAt: string }>((resolve) => {
+        aliceSocket.on('timelock:update', (evt) => {
+          if (evt.messageId === openEnv.messageId && evt.event === 'opened') resolve(evt);
+        });
+      });
+
+      const opened = await api(`/api/timelocks/${openEnv.messageId}/open`, {
+        method: 'POST',
+        cookie: bob.cookie,
+        body: {},
+      });
+      expect(opened.status).toBe(200);
+      expect((opened.json?.['envelope'] as Envelope)?.messageId).toBe(openEnv.messageId);
+      const openedEvt = await openedEvtP;
+      expect(openedEvt.event).toBe('opened');
+      expect(typeof openedEvt.openedAt).toBe('string');
+
+      // 3. Expired time-lock: unopened message past expires_at returns 410 and notifies sender
+      const expEnv = await buildEnvelope(alice, bob, chatId, 'Missed deadline');
+      const expEvtP = new Promise<{ messageId: string; event: string }>((resolve) => {
+        aliceSocket.on('timelock:update', (evt) => {
+          if (evt.messageId === expEnv.messageId && evt.event === 'expired') resolve(evt);
+        });
+      });
+      const createdExp = await api(`/api/chats/${chatId}/timelock`, {
+        cookie: alice.cookie,
+        body: {
+          envelope: expEnv,
+          unlockAt: new Date(Date.now() - 10_000).toISOString(),
+          expiresAt: new Date(Date.now() - 2_000).toISOString(),
+        },
+      });
+      expect(createdExp.status).toBe(201);
+
+      const lateOpen = await api(`/api/timelocks/${expEnv.messageId}/open`, {
+        method: 'POST',
+        cookie: bob.cookie,
+        body: {},
+      });
+      expect(lateOpen.status).toBe(410);
+      const expEvt = await expEvtP;
+      expect(expEvt.event).toBe('expired');
+    } finally {
+      aliceSocket.close();
+    }
+  });
+
+  it('supports privacy settings, blocked contacts enforcement, and device session management', async () => {
+    const alice = await signup();
+    const bob = await signup();
+    const chatId = await befriend(alice, bob);
+
+    // Privacy settings update
+    const priv = await api('/api/me/privacy', {
+      method: 'PATCH',
+      cookie: alice.cookie,
+      body: { readReceiptsEnabled: false, autoBlurImages: false },
+    });
+    expect(priv.status).toBe(200);
+    const me = await api('/api/me', { cookie: alice.cookie });
+    const meUser = me.json?.['user'] as Record<string, unknown>;
+    expect(meUser?.['readReceiptsEnabled']).toBe(false);
+    expect(meUser?.['autoBlurImages']).toBe(false);
+
+    // Block bob -> bob cannot send messages to alice
+    const blk = await api('/api/me/blocked', {
+      cookie: alice.cookie,
+      body: { userId: bob.userId },
+    });
+    expect(blk.status).toBe(201);
+
+    const envWhileBlocked = await buildEnvelope(bob, alice, chatId, 'blocked msg');
+    const sendBlocked = await api(`/api/chats/${chatId}/messages`, {
+      cookie: bob.cookie,
+      body: { envelope: envWhileBlocked },
+    });
+    expect(sendBlocked.status).toBe(403);
+    expect(sendBlocked.json?.['error']).toBe('user_blocked');
+
+    // Unblock bob -> messaging works again
+    const unblk = await api(`/api/me/blocked/${bob.userId}`, {
+      method: 'DELETE',
+      cookie: alice.cookie,
+    });
+    expect(unblk.status).toBe(200);
+
+    const sendOk = await api(`/api/chats/${chatId}/messages`, {
+      cookie: bob.cookie,
+      body: { envelope: envWhileBlocked },
+    });
+    expect(sendOk.status).toBe(200);
+
+    // Device / Session management: create a second login session, list both, revoke others
+    const secondLogin = await api('/api/login', {
+      body: { username: alice.username, password: 'password-123' },
+    });
+    expect(secondLogin.status).toBe(200);
+    const secondCookie = (secondLogin.setCookie ?? '').split(';')[0]!;
+
+    const sessionsRes = await api('/api/me/sessions', { cookie: secondCookie });
+    expect(sessionsRes.status).toBe(200);
+    const sessions = sessionsRes.json?.['sessions'] as Array<{ id: string; current: boolean }>;
+    expect(sessions.length).toBe(2);
+    expect(sessions.filter((s) => s.current).length).toBe(1);
+
+    const revOthers = await api('/api/me/sessions/revoke-others', {
+      method: 'POST',
+      cookie: secondCookie,
+      body: {},
+    });
+    expect(revOthers.status).toBe(200);
+    expect(revOthers.json?.['revoked']).toBe(1);
+
+    const oldMe = await api('/api/me', { cookie: alice.cookie });
+    expect(oldMe.status).toBe(401);
+  });
+
+  it('registers and verifies a WebAuthn biometric credential end-to-end', async () => {
+    const alice = await signup();
+    const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+    const spkiB64Url = (publicKey.export({ type: 'spki', format: 'der' }) as Buffer).toString('base64url');
+    const credentialId = `cred-${newUuid()}`;
+
+    const regOpts = await api('/api/webauthn/register/options', {
+      method: 'POST',
+      cookie: alice.cookie,
+      body: {},
+    });
+    expect(regOpts.status).toBe(200);
+    const regChallenge = regOpts.json?.['challenge'] as string;
+    const rpId = (regOpts.json?.['rp'] as { id: string }).id;
+
+    const clientDataReg = Buffer.from(
+      JSON.stringify({ type: 'webauthn.create', challenge: regChallenge, origin: base }),
+      'utf8',
+    ).toString('base64url');
+    const rpHash = createHash('sha256').update(rpId).digest();
+    const authDataReg = Buffer.concat([rpHash, Buffer.from([0x05]), Buffer.alloc(4)]).toString('base64url');
+
+    const regVerify = await api('/api/webauthn/register/verify', {
+      method: 'POST',
+      cookie: alice.cookie,
+      body: {
+        credentialId,
+        clientDataJSON: clientDataReg,
+        authenticatorData: authDataReg,
+        publicKeySpki: spkiB64Url,
+        transports: ['internal'],
+        label: 'Test Laptop',
+      },
+    });
+    expect(regVerify.status).toBe(201);
+
+    // Now login with WebAuthn assertion
+    const loginOpts = await api('/api/webauthn/login/options', {
+      method: 'POST',
+      body: { username: alice.username },
+    });
+    expect(loginOpts.status).toBe(200);
+    const loginChallenge = loginOpts.json?.['challenge'] as string;
+
+    const clientDataBuf = Buffer.from(
+      JSON.stringify({ type: 'webauthn.get', challenge: loginChallenge, origin: base }),
+      'utf8',
+    );
+    const authDataBuf = Buffer.concat([rpHash, Buffer.from([0x05]), Buffer.from([0, 0, 0, 1])]);
+    const signedData = Buffer.concat([authDataBuf, createHash('sha256').update(clientDataBuf).digest()]);
+    const sigBuf = cryptoSign('sha256', signedData, privateKey);
+
+    const loginVerify = await api('/api/webauthn/login/verify', {
+      method: 'POST',
+      body: {
+        credentialId,
+        clientDataJSON: clientDataBuf.toString('base64url'),
+        authenticatorData: authDataBuf.toString('base64url'),
+        signature: sigBuf.toString('base64url'),
+      },
+    });
+    expect(loginVerify.status).toBe(200);
+    expect((loginVerify.json?.['user'] as { username: string }).username).toBe(alice.username);
   });
 });

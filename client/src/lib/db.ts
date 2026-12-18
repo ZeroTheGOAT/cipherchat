@@ -310,3 +310,13 @@ export async function deleteAccountData(
   }
   await tx.done;
 }
+
+export async function deleteMessage(chatId: string, messageId: string): Promise<void> {
+  const d = await db();
+  await d.delete('messages', [chatId, messageId]);
+}
+
+export async function deleteGroupMessage(groupId: string, messageId: string): Promise<void> {
+  const d = await db();
+  await d.delete('groupMessages', [groupId, messageId]);
+}

@@ -12,6 +12,7 @@ export type ViewOnce = true | (typeof PHOTO_VIEW_SECONDS)[number];
 interface PayloadHeader {
   __cc: 1;
   replyToId?: string;
+  sensitive?: boolean;
 }
 
 export interface TextPayload extends PayloadHeader {
@@ -36,17 +37,84 @@ export interface MediaPayload extends PayloadHeader {
   durationSeconds?: number;
 }
 
-export type MessagePayload = TextPayload | MediaPayload;
+export interface ContextLockedPayload extends PayloadHeader {
+  kind: 'context_locked';
+  question: string;
+  saltB64: string;
+  ivB64: string;
+  ctB64: string;
+  iterations: number;
+  lockedKind: 'text' | 'media';
+  fileName?: string;
+  mimeType?: string;
+  size?: number;
+}
+
+export interface EditPayload {
+  __cc: 1;
+  kind: 'edit';
+  targetMessageId: string;
+  newText: string;
+  editedAt: number;
+}
+
+export interface DeletePayload {
+  __cc: 1;
+  kind: 'delete';
+  targetMessageId: string;
+}
+
+export interface ReactionPayload {
+  __cc: 1;
+  kind: 'reaction';
+  targetMessageId: string;
+  emoji: string;
+  action: 'add' | 'remove';
+}
+
+export type ControlPayload = EditPayload | DeletePayload | ReactionPayload;
+export type DisplayPayload = TextPayload | MediaPayload | ContextLockedPayload;
+export type MessagePayload = DisplayPayload | ControlPayload;
 
 export type MediaCategory = 'image' | 'video' | 'audio' | 'file';
 
-export function encodeTextPayload(text: string, replyToId?: string): string {
-  const payload: TextPayload = { __cc: 1, kind: 'text', text, replyToId };
+export function isControlPayload(payload: MessagePayload): payload is ControlPayload {
+  return payload.kind === 'edit' || payload.kind === 'delete' || payload.kind === 'reaction';
+}
+
+export function encodeTextPayload(text: string, replyToId?: string, sensitive?: boolean): string {
+  const payload: TextPayload = {
+    __cc: 1,
+    kind: 'text',
+    text,
+    ...(replyToId ? { replyToId } : {}),
+    ...(sensitive ? { sensitive: true } : {}),
+  };
   return JSON.stringify(payload);
 }
 
 export function encodeMediaPayload(media: Omit<MediaPayload, '__cc' | 'kind'>): string {
   const payload: MediaPayload = { __cc: 1, kind: 'media', ...media };
+  return JSON.stringify(payload);
+}
+
+export function encodeContextLockedPayload(locked: Omit<ContextLockedPayload, '__cc' | 'kind'>): string {
+  const payload: ContextLockedPayload = { __cc: 1, kind: 'context_locked', ...locked };
+  return JSON.stringify(payload);
+}
+
+export function encodeEditPayload(targetMessageId: string, newText: string, editedAt = Date.now()): string {
+  const payload: EditPayload = { __cc: 1, kind: 'edit', targetMessageId, newText, editedAt };
+  return JSON.stringify(payload);
+}
+
+export function encodeDeletePayload(targetMessageId: string): string {
+  const payload: DeletePayload = { __cc: 1, kind: 'delete', targetMessageId };
+  return JSON.stringify(payload);
+}
+
+export function encodeReactionPayload(targetMessageId: string, emoji: string, action: 'add' | 'remove'): string {
+  const payload: ReactionPayload = { __cc: 1, kind: 'reaction', targetMessageId, emoji, action };
   return JSON.stringify(payload);
 }
 
@@ -56,8 +124,10 @@ export function decodeMessagePayload(raw: string): MessagePayload {
       const parsed = JSON.parse(raw) as Record<string, unknown>;
       if (parsed && parsed['__cc'] === 1) {
         const reply = isUuid(parsed['replyToId']) ? { replyToId: parsed['replyToId'] } : {};
+        const sensitive = parsed['sensitive'] === true ? { sensitive: true as const } : {};
+
         if (parsed['kind'] === 'text' && typeof parsed['text'] === 'string') {
-          return { __cc: 1, kind: 'text', text: parsed['text'], ...reply };
+          return { __cc: 1, kind: 'text', text: parsed['text'], ...reply, ...sensitive };
         }
         if (
           parsed['kind'] === 'media' &&
@@ -89,8 +159,71 @@ export function decodeMessagePayload(raw: string): MessagePayload {
             sha256B64: parsed['sha256B64'],
             caption: typeof parsed['caption'] === 'string' ? parsed['caption'] : undefined,
             ...reply,
+            ...sensitive,
             ...(viewOnce ? { viewOnce } : {}),
             ...(durationSeconds ? { durationSeconds } : {}),
+          };
+        }
+        if (
+          parsed['kind'] === 'context_locked' &&
+          typeof parsed['question'] === 'string' &&
+          typeof parsed['saltB64'] === 'string' &&
+          typeof parsed['ivB64'] === 'string' &&
+          typeof parsed['ctB64'] === 'string' &&
+          typeof parsed['iterations'] === 'number' &&
+          (parsed['lockedKind'] === 'text' || parsed['lockedKind'] === 'media')
+        ) {
+          return {
+            __cc: 1,
+            kind: 'context_locked',
+            question: parsed['question'],
+            saltB64: parsed['saltB64'],
+            ivB64: parsed['ivB64'],
+            ctB64: parsed['ctB64'],
+            iterations: parsed['iterations'],
+            lockedKind: parsed['lockedKind'],
+            fileName: typeof parsed['fileName'] === 'string' ? parsed['fileName'] : undefined,
+            mimeType: typeof parsed['mimeType'] === 'string' ? parsed['mimeType'] : undefined,
+            size: typeof parsed['size'] === 'number' ? parsed['size'] : undefined,
+            ...reply,
+            ...sensitive,
+          };
+        }
+        if (
+          parsed['kind'] === 'edit' &&
+          isUuid(parsed['targetMessageId']) &&
+          typeof parsed['newText'] === 'string' &&
+          typeof parsed['editedAt'] === 'number'
+        ) {
+          return {
+            __cc: 1,
+            kind: 'edit',
+            targetMessageId: parsed['targetMessageId'],
+            newText: parsed['newText'],
+            editedAt: parsed['editedAt'],
+          };
+        }
+        if (parsed['kind'] === 'delete' && isUuid(parsed['targetMessageId'])) {
+          return {
+            __cc: 1,
+            kind: 'delete',
+            targetMessageId: parsed['targetMessageId'],
+          };
+        }
+        if (
+          parsed['kind'] === 'reaction' &&
+          isUuid(parsed['targetMessageId']) &&
+          typeof parsed['emoji'] === 'string' &&
+          parsed['emoji'].length > 0 &&
+          parsed['emoji'].length <= 16 &&
+          (parsed['action'] === 'add' || parsed['action'] === 'remove')
+        ) {
+          return {
+            __cc: 1,
+            kind: 'reaction',
+            targetMessageId: parsed['targetMessageId'],
+            emoji: parsed['emoji'],
+            action: parsed['action'],
           };
         }
       }
@@ -110,7 +243,15 @@ export function mediaCategory(mimeType: string): MediaCategory {
 }
 
 export function previewTextForPayload(payload: MessagePayload): string {
-  if (payload.kind === 'text') return payload.text;
+  if (payload.kind === 'text') {
+    return payload.sensitive ? 'Sensitive message' : payload.text;
+  }
+  if (payload.kind === 'context_locked') {
+    return payload.lockedKind === 'media'
+      ? `Locked document: ${payload.fileName ?? 'File'}`
+      : 'Locked message';
+  }
+  if (isControlPayload(payload)) return '';
   const cat = mediaCategory(payload.mimeType);
   const label =
     cat === 'image' ? 'Photo' : cat === 'video' ? 'Video' : cat === 'audio' ? 'Audio' : payload.fileName;

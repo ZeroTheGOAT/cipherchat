@@ -9,6 +9,7 @@ import type pg from 'pg';
 import { requireAuth, type AuthedRequest } from './auth.ts';
 import { rateLimit } from './security.ts';
 import { inTransaction } from './db.ts';
+import { isBlockedEitherWay } from './recovery.ts';
 import { isUuid, newUuid } from '@relayview/shared/util';
 import type { ServerConfig } from './config.ts';
 import type { ChatSummary, PublicKeyBundle } from '@relayview/shared/types';
@@ -120,6 +121,10 @@ export function chatRoutes(pool: pg.Pool, config: ServerConfig): Router {
       }
       if (target.id === req.user!.id) {
         res.status(400).json({ error: 'cannot_chat_with_self' });
+        return;
+      }
+      if (await isBlockedEitherWay(pool, req.user!.id, target.id)) {
+        res.status(403).json({ error: 'user_blocked' });
         return;
       }
       const [a, b] = [req.user!.id, target.id].sort() as [string, string];

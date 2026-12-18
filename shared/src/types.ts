@@ -15,6 +15,70 @@ export interface User {
 
 export interface SessionUser extends User {
   stealthMode: boolean;
+  readReceiptsEnabled: boolean;
+  autoBlurImages: boolean;
+  recoveryKeysRemaining: number;
+}
+
+export type TimeLockState = 'locked' | 'unlocked' | 'opened' | 'expired';
+
+export interface TimeLockRecord {
+  messageId: string;
+  chatId: string;
+  senderId: string;
+  recipientId: string;
+  unlockAt: string;
+  expiresAt: string | null;
+  openedAt: string | null;
+  expiredAt: string | null;
+  createdAt: string;
+  state: TimeLockState;
+  /** Present only for sender or after recipient opens post-unlock */
+  envelope?: Envelope;
+}
+
+export interface TimeLockEvent {
+  messageId: string;
+  chatId: string;
+  event: 'created' | 'opened' | 'expired';
+  unlockAt?: string;
+  expiresAt?: string | null;
+  openedAt?: string | null;
+  expiredAt?: string | null;
+  senderId?: string;
+}
+
+export interface BlockedUser {
+  userId: string;
+  username: string;
+  blockedAt: string;
+}
+
+export interface DeviceSession {
+  id: string;
+  userAgent: string;
+  deviceLabel: string;
+  createdAt: string;
+  lastActiveAt: string;
+  expiresAt: string;
+  current: boolean;
+}
+
+export interface WebAuthnCredentialInfo {
+  id: string;
+  credentialId: string;
+  label: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+}
+
+export type ChatThemeId = 'default' | 'grid' | 'dots' | 'paper' | 'slate' | 'sage';
+
+export interface NotificationSettings {
+  soundEnabled: boolean;
+  desktopEnabled: boolean;
+  showPreview: boolean;
+  timeLockAlerts: boolean;
 }
 
 export interface ChatSummary {
@@ -158,6 +222,7 @@ export interface ServerToClientEvents {
   'call:ice': (payload: CallIcePayload) => void;
   'call:reject': (payload: CallControlPayload) => void;
   'call:hangup': (payload: CallControlPayload) => void;
+  'timelock:update': (payload: TimeLockEvent) => void;
 }
 
 /** socket.io client -> server events */

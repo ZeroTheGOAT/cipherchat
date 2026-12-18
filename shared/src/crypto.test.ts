@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import {
+  encryptContextLockedPayload,
+  decryptContextLockedPayload,
+  normalizeContextAnswer,
   generateAccountKeys,
   buildKeyBundle,
   verifyKeyBundle,
@@ -22,6 +25,7 @@ import {
 } from './crypto.ts';
 import { encodeAad, makeEnvelope, validateEnvelope, aadForEnvelope } from './envelope.ts';
 import { decodeMessagePayload, encodeMediaPayload, encodeTextPayload, mediaCategory } from './payload.ts';
+import { encodeContextLockedPayload, encodeEditPayload, encodeDeletePayload, encodeReactionPayload, isControlPayload } from './payload.ts';
 import { newUuid, base64ToBytes, uuidToBytes, constantTimeEqual, utf8Encode } from './util.ts';
 
 async function makeAccount() {
@@ -337,5 +341,60 @@ describe('payloads and encrypted backups', () => {
     const restored = await decryptBackup(backup, recoveryKey);
     expect(JSON.parse(restored)).toEqual({ messages: [1, 2, 3] });
     await expect(decryptBackup(backup, generateRecoveryKey())).rejects.toThrow();
+  });
+});
+
+describe('Context-verified local unlocking & new payload types', () => {
+  it('encrypts locally with normalized answer and rejects wrong answers', async () => {
+    expect(normalizeContextAnswer('  Project   Alpha ')).toBe('project alpha');
+    const locked = await encryptContextLockedPayload('Top Secret Doc Key', 'Project Alpha');
+    expect(locked.ctB64).not.toContain('Top Secret');
+
+    // Case- and whitespace-insensitive match unlocks locally
+    const unlocked = await decryptContextLockedPayload(locked, '  project   alpha ');
+    expect(unlocked).toBe('Top Secret Doc Key');
+
+    // Wrong answer fails AES-GCM authentication and returns null
+    const wrong = await decryptContextLockedPayload(locked, 'project beta');
+    expect(wrong).toBeNull();
+  });
+
+  it('encodes and decodes context_locked, sensitive text, edit, delete, and reaction payloads', () => {
+    const sensitiveText = decodeMessagePayload(encodeTextPayload('spoiler', undefined, true));
+    expect(sensitiveText.kind).toBe('text');
+    if (sensitiveText.kind === 'text') {
+      expect(sensitiveText.sensitive).toBe(true);
+    }
+
+    const ctxRaw = encodeContextLockedPayload({
+      question: 'What city?',
+      saltB64: 'c2FsdA==',
+      ivB64: 'aXY=',
+      ctB64: 'Y3Q=',
+      iterations: 100000,
+      lockedKind: 'media',
+      fileName: 'contract.pdf',
+      mimeType: 'application/pdf',
+      size: 4096,
+    });
+    const ctx = decodeMessagePayload(ctxRaw);
+    expect(ctx.kind).toBe('context_locked');
+    if (ctx.kind === 'context_locked') {
+      expect(ctx.question).toBe('What city?');
+      expect(ctx.fileName).toBe('contract.pdf');
+    }
+
+    const targetId = newUuid();
+    const edit = decodeMessagePayload(encodeEditPayload(targetId, 'updated text', 12345));
+    expect(isControlPayload(edit)).toBe(true);
+    expect(edit.kind).toBe('edit');
+
+    const del = decodeMessagePayload(encodeDeletePayload(targetId));
+    expect(isControlPayload(del)).toBe(true);
+    expect(del.kind).toBe('delete');
+
+    const react = decodeMessagePayload(encodeReactionPayload(targetId, '👍', 'add'));
+    expect(isControlPayload(react)).toBe(true);
+    expect(react.kind).toBe('reaction');
   });
 });
