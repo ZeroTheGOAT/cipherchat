@@ -10,6 +10,8 @@ import {
   uniqueName,
   verifyPair,
   type Profile,
+  dismissSecurityKeys,
+  revealMessageStatus,
 } from './helpers.ts';
 
 test.describe.configure({ mode: 'serial' });
@@ -47,8 +49,9 @@ test('mobile chat scrolls with the composer blurred, follows sends, and supports
     for (const p of [alice, bob]) {
       await p.page.goto('/signup');
       await p.page.getByLabel('Username').fill(p.username);
-      await p.page.getByLabel('Password').fill('password-123');
-      await p.page.getByRole('button', { name: 'Create account' }).click();
+      await p.page.getByRole('textbox', { name: /^Password/ }).fill('password-123');
+      await p.page.getByRole('button', { name: 'Create Account' }).click();
+      await dismissSecurityKeys(p.page);
       await expect(p.page.getByRole('button', { name: 'Chat actions' })).toBeVisible({ timeout: 15_000 });
     }
 
@@ -77,7 +80,9 @@ test('mobile chat scrolls with the composer blurred, follows sends, and supports
 
     await sendMessage(alice.page, text);
     const sent = history.getByRole('article').filter({ hasText: text });
-    await expect(sent.getByRole('button', { name: /sent|delivered/i })).toBeVisible();
+    await expect(await revealMessageStatus(alice.page, text)).toHaveText(/Sent|Delivered/);
+    await revealMessageStatus(alice.page, text, true); // hide the status again
+    await alice.page.mouse.move(0, 0); // leave the message so the desktop-style hover actions hide
     await expect.poll(distanceFromBottom).toBeLessThanOrEqual(1);
     const messageBox = await sent.boundingBox();
     const composerBox = await composer.boundingBox();
@@ -107,11 +112,11 @@ test('mobile chat scrolls with the composer blurred, follows sends, and supports
     await expect(incoming).toBeInViewport();
     await expect(bob.page.getByRole('button', { name: 'Reply', exact: true })).toHaveCount(0);
     await expect(alice.page.getByRole('button', { name: 'Reply', exact: true })).toHaveCount(0);
-    await expect(sent.getByRole('button', { name: 'Read', exact: true })).toBeVisible();
+    await expect(sent.getByRole('status', { name: 'Message status' })).toHaveCount(0);
     const status = sent.getByRole('status', { name: 'Message status' });
     const bubble = sent.getByText(text, { exact: true });
     await expect(status).toHaveCount(0);
-    await swipe(alice.page, bubble, -80, 0);
+    await revealMessageStatus(alice.page, text);
     await expect(status).toContainText(/Read.*(ago|now)/i);
     const revealedStatus = (await status.boundingBox())!;
     const movedBubble = (await bubble.boundingBox())!;
@@ -127,8 +132,10 @@ test('mobile chat scrolls with the composer blurred, follows sends, and supports
     const longText = 'This message is long enough to wrap across several lines in the phone layout. The time should stay at the end of the bubble.';
     await sendMessage(bob.page, longText);
     const wrapped = history.getByRole('article').filter({ hasText: longText });
-    await expect(wrapped.locator('time')).toBeVisible();
-    const timeAtEnd = await wrapped.locator('time').evaluate((element) => {
+    // The bubble timestamp is a supporting <span> inside the paragraph.
+    const stamp = wrapped.locator('p > span').filter({ hasText: /^\d{1,2}:\d{2}\s?[AP]M$/ });
+    await expect(stamp).toBeVisible();
+    const timeAtEnd = await stamp.evaluate((element) => {
       const paragraph = element.closest('p')!;
       return Math.abs(paragraph.getBoundingClientRect().right - element.getBoundingClientRect().right) < 1;
     });

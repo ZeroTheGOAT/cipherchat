@@ -148,23 +148,7 @@ export function ChatView({ chatId, isMobile }: { chatId: string; isMobile: boole
         </HStack>
 
         <HStack gap={1} align="center">
-          <IconButton
-            variant={searchOpen ? 'secondary' : 'ghost'}
-            size="sm"
-            label="Search in chat"
-            icon={<SearchIcon />}
-            onClick={() => {
-              setSearchOpen((o) => !o);
-              setSearchQuery('');
-            }}
-          />
-          <IconButton
-            variant="ghost"
-            size="sm"
-            label="Chat background theme"
-            icon={<PaletteIcon />}
-            onClick={() => setThemeOpen(true)}
-          />
+          {/* Call and video call stay visible; search, theme and security live in the ⋯ menu */}
           {isVerified && (
             <>
               <IconButton
@@ -185,20 +169,32 @@ export function ChatView({ chatId, isMobile }: { chatId: string; isMobile: boole
               />
             </>
           )}
-          <IconButton
-            variant={isVerified ? 'ghost' : 'secondary'}
-            size="sm"
-            label="Verify contact"
-            icon={<ShieldIcon />}
-            onClick={() => setVerifyOpen(true)}
-          />
           <MoreMenu
             label="Chat options"
             alignment="end"
+            size="sm"
             items={[
+              {
+                label: searchOpen ? 'Close message search' : 'Search messages',
+                icon: <SearchIcon />,
+                onClick: () => {
+                  setSearchOpen((o) => !o);
+                  setSearchQuery('');
+                },
+              },
+              { label: 'Chat background theme', icon: <PaletteIcon />, onClick: () => setThemeOpen(true) },
+              {
+                label: isVerified ? 'Security & verification' : 'Verify contact',
+                icon: <ShieldIcon />,
+                onClick: () => setVerifyOpen(true),
+              },
+              { type: 'divider' },
               { label: isPinned ? 'Unpin chat' : 'Pin chat', onClick: () => controller.togglePinChat(chatId) },
-              { label: 'Change background theme', onClick: () => setThemeOpen(true) },
-              { label: 'Block contact', onClick: () => void controller.blockUser({ userId: peer.id }) },
+              {
+                label: 'Block contact',
+                variant: 'destructive',
+                onClick: () => void controller.blockUser({ userId: peer.id }),
+              },
             ]}
           />
         </HStack>

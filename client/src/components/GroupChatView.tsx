@@ -1,3 +1,4 @@
+import { MoreMenu } from '@astryxdesign/core/MoreMenu';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Avatar } from '@astryxdesign/core/Avatar';
@@ -109,29 +110,23 @@ export function GroupChatView({ groupId, isMobile }: { groupId: string; isMobile
         </HStack>
 
         <HStack gap={1} align="center">
-          <IconButton
-            variant={searchOpen ? 'secondary' : 'ghost'}
+          {/* Search, theme and group info live in the ⋯ menu, matching direct chats */}
+          <MoreMenu
+            label="Group options"
+            alignment="end"
             size="sm"
-            label="Search in group"
-            icon={<SearchIcon />}
-            onClick={() => {
-              setSearchOpen((o) => !o);
-              setSearchQuery('');
-            }}
-          />
-          <IconButton
-            variant="ghost"
-            size="sm"
-            label="Group background theme"
-            icon={<PaletteIcon />}
-            onClick={() => setThemeOpen(true)}
-          />
-          <IconButton
-            variant="ghost"
-            size="sm"
-            label="Group info"
-            icon={<UsersIcon />}
-            onClick={() => setInfoOpen(true)}
+            items={[
+              {
+                label: searchOpen ? 'Close message search' : 'Search messages',
+                icon: <SearchIcon />,
+                onClick: () => {
+                  setSearchOpen((o) => !o);
+                  setSearchQuery('');
+                },
+              },
+              { label: 'Group background theme', icon: <PaletteIcon />, onClick: () => setThemeOpen(true) },
+              { label: 'Group info', icon: <UsersIcon />, onClick: () => setInfoOpen(true) },
+            ]}
           />
         </HStack>
       </HStack>

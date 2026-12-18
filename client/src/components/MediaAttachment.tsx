@@ -253,11 +253,12 @@ function RegularMediaAttachment({ payload, isOutgoing, senderName }: {
             border: '1px solid var(--color-border)',
             borderRadius: 'var(--radius-md, 8px)',
             minWidth: '210px',
+            maxWidth: '100%',
           }}
         >
           <FileIcon />
-          <VStack gap={0} hAlign="start" style={{ flex: 1, minWidth: 0 }}>
-            <Text size="sm" style={{ wordBreak: 'break-word' }}>
+          <VStack gap={0} hAlign="start" style={{ flex: '1 1 auto', minWidth: '6rem' }}>
+            <Text size="sm" style={{ overflowWrap: 'anywhere' }}>
               {payload.fileName}
             </Text>
             <Text type="supporting" size="sm">
@@ -269,6 +270,7 @@ function RegularMediaAttachment({ payload, isOutgoing, senderName }: {
               variant="ghost"
               size="sm"
               label="Preview"
+              style={{ flexShrink: 0 }}
               onClick={() => window.open(url, '_blank', 'noopener,noreferrer')}
             />
           )}
@@ -277,6 +279,7 @@ function RegularMediaAttachment({ payload, isOutgoing, senderName }: {
             size="sm"
             label="Save"
             icon={<DownloadIcon />}
+            style={{ flexShrink: 0 }}
             onClick={triggerDownload}
           />
         </HStack>

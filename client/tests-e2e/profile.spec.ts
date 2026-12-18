@@ -53,7 +53,7 @@ test('username change updates the app and propagates to contacts', async ({ brow
     await alice.page.locator('dialog[open]').getByRole('button', { name: 'Sign out' }).click();
     await expect(alice.page.getByRole('button', { name: 'Sign in' })).toBeVisible({ timeout: 10_000 });
     await alice.page.getByLabel('Username').fill(renamed);
-    await alice.page.getByLabel('Password').fill('password-123');
+    await alice.page.getByRole('textbox', { name: /^Password/ }).fill('password-123');
     await alice.page.getByRole('button', { name: 'Sign in' }).click();
     await expect(alice.page.getByRole('button', { name: 'Chat actions' })).toBeVisible({ timeout: 15_000 });
   } finally {
@@ -99,11 +99,11 @@ test('password change updates credentials cleanly', async ({ browser }) => {
     await expect(user.page.getByRole('button', { name: 'Sign in' })).toBeVisible({ timeout: 10_000 });
 
     await user.page.getByLabel('Username').fill(user.username);
-    await user.page.getByLabel('Password').fill('password-123');
+    await user.page.getByRole('textbox', { name: /^Password/ }).fill('password-123');
     await user.page.getByRole('button', { name: 'Sign in' }).click();
     await expect(user.page.getByText('Wrong username or password.')).toBeVisible();
 
-    await user.page.getByLabel('Password').fill('new-password-456');
+    await user.page.getByRole('textbox', { name: /^Password/ }).fill('new-password-456');
     await user.page.getByRole('button', { name: 'Sign in' }).click();
     await expect(user.page.getByRole('button', { name: 'Chat actions' })).toBeVisible({ timeout: 15_000 });
   } finally {
@@ -122,16 +122,16 @@ test('account deletion requires the password and removes access', async ({ brows
     const dialog = alice.page.locator('dialog[open]');
     await dialog.getByRole('button', { name: 'Delete account' }).click();
 
-    await dialog.getByLabel('Password').fill('wrong-password');
-    await dialog.getByRole('button', { name: 'Delete permanently' }).click();
+    await dialog.getByRole('textbox', { name: 'Confirm password' }).fill('wrong-password');
+    await dialog.getByRole('button', { name: 'Permanently delete' }).click();
     await expect(dialog.getByText('Incorrect password.')).toBeVisible();
 
-    await dialog.getByLabel('Password').fill('password-123');
-    await dialog.getByRole('button', { name: 'Delete permanently' }).click();
+    await dialog.getByRole('textbox', { name: 'Confirm password' }).fill('password-123');
+    await dialog.getByRole('button', { name: 'Permanently delete' }).click();
     await expect(alice.page.getByRole('button', { name: 'Sign in' })).toBeVisible({ timeout: 10_000 });
 
     await alice.page.getByLabel('Username').fill(alice.username);
-    await alice.page.getByLabel('Password').fill('password-123');
+    await alice.page.getByRole('textbox', { name: /^Password/ }).fill('password-123');
     await alice.page.getByRole('button', { name: 'Sign in' }).click();
     await expect(alice.page.getByText('Wrong username or password.')).toBeVisible();
 
@@ -155,8 +155,8 @@ test('a vanished conversation url does not stick on a spinner', async ({ browser
     await alice.page.getByRole('button', { name: alice.username }).click();
     const dialog = alice.page.locator('dialog[open]');
     await dialog.getByRole('button', { name: 'Delete account' }).click();
-    await dialog.getByLabel('Password').fill('password-123');
-    await dialog.getByRole('button', { name: 'Delete permanently' }).click();
+    await dialog.getByRole('textbox', { name: 'Confirm password' }).fill('password-123');
+    await dialog.getByRole('button', { name: 'Permanently delete' }).click();
     await expect(alice.page.getByRole('button', { name: 'Sign in' })).toBeVisible({ timeout: 10_000 });
 
     await bob.page.reload();
