@@ -2,11 +2,9 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { Link as RouterLink, useNavigate, useSearchParams } from 'react-router-dom';
 import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
-import { Card } from '@astryxdesign/core/Card';
-import { Divider } from '@astryxdesign/core/Divider';
 import { Heading } from '@astryxdesign/core/Heading';
 import { IconButton } from '@astryxdesign/core/IconButton';
-import { HStack, VStack } from '@astryxdesign/core/Layout';
+import { HStack } from '@astryxdesign/core/Layout';
 import { Link } from '@astryxdesign/core/Link';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
@@ -15,13 +13,13 @@ import { controller } from '../state/app.tsx';
 import { isBiometricAvailable } from '../lib/webauthn.ts';
 import {
   ClockIcon,
+  FileIcon,
   CypherChatLogo,
   EyeIcon,
   EyeOffIcon,
   FingerprintIcon,
   KeyIcon,
   LockIcon,
-  ShieldIcon,
 } from '../components/Icons.tsx';
 
 const USERNAME_RE = /^[a-z0-9_]{3,20}$/;
@@ -48,13 +46,23 @@ export function AuthPage({ mode }: { mode: 'login' | 'signup' }) {
     setError(null);
   }, [mode]);
 
+  // Keep the address bar in step with the Sign In / Create Account toggle
+  // without leaving the page (fields and errors are kept as they are).
+  function switchMode(next: 'login' | 'signup') {
+    setView(next);
+    setError(null);
+    const search = returnToParam ? '?returnTo=' + encodeURIComponent(returnToParam) : '';
+    navigate('/' + next + search, { replace: true });
+  }
+
   useEffect(() => {
     void isBiometricAvailable().then(setBioAvailable);
   }, []);
 
   const isSignup = view === 'signup';
   const isRecover = view === 'recover';
-  const returnTo = params.get('returnTo');
+  const returnToParam = params.get('returnTo');
+  const returnTo = returnToParam;
   const dest = returnTo && returnTo.startsWith('/') ? returnTo : '/';
 
   async function onSubmit(e: FormEvent) {
@@ -139,139 +147,129 @@ export function AuthPage({ mode }: { mode: 'login' | 'signup' }) {
     navigate(dest, { replace: true });
   }
 
-  const highlights = [
-    {
-      icon: <ShieldIcon width={18} height={18} />,
-      title: 'Private by default',
-      desc: 'Only you and the people you message can read what you send.',
-    },
-    {
-      icon: <ClockIcon width={18} height={18} />,
-      title: 'Send on your schedule',
-      desc: 'Choose when a message opens and know the moment it is read.',
-    },
-    {
-      icon: <LockIcon width={18} height={18} />,
-      title: 'Lock important files',
-      desc: 'Protect a file or note behind a question only they can answer.',
-    },
-    {
-      icon: <KeyIcon width={18} height={18} />,
-      title: 'Only you hold the keys',
-      desc: 'No email resets or tracking. Your recovery keys stay with you.',
-    },
-  ];
+  const loginHref = returnTo ? '/login?returnTo=' + encodeURIComponent(returnTo) : '/login';
+  const signupHref = returnTo ? '/signup?returnTo=' + encodeURIComponent(returnTo) : '/signup';
 
   return (
-    <div
-      style={{
-        minHeight: '100dvh',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: isCompact ? '28px 16px' : '48px 32px',
-        backgroundColor: 'var(--color-background-body)',
-        color: 'var(--color-text-primary)',
-      }}
-    >
-      <div
-        style={{
-          width: '100%',
-          maxWidth: isCompact ? '440px' : '960px',
-          display: 'grid',
-          gridTemplateColumns: isCompact ? '1fr' : 'minmax(0, 1.15fr) minmax(0, 400px)',
-          gap: isCompact ? '32px' : '64px',
-          alignItems: 'center',
-        }}
-      >
-        {/* Minimalistic Introduction Section */}
-        <VStack gap={6} hAlign="start">
-          <HStack gap={2} align="center">
-            <CypherChatLogo size={28} />
-            <Text size="lg" style={{ fontWeight: 600, letterSpacing: '-0.01em' }}>
-              CypherChat
-            </Text>
-          </HStack>
+    <div className={'auth-page' + (isCompact ? ' is-compact' : '')}>
+      {/* Left: brand panel with a small preview of real conversations */}
+      <section className="auth-brand-panel">
+        <div className="auth-brand">
+          <span className="auth-logo-tile">
+            <CypherChatLogo size={isCompact ? 20 : 24} />
+          </span>
+          <span className="auth-wordmark">CypherChat</span>
+        </div>
 
-          <VStack gap={3} hAlign="start">
-            <Heading
-              level={1}
-              style={{
-                fontSize: isCompact ? '1.85rem' : '2.35rem',
-                lineHeight: 1.15,
-                letterSpacing: '-0.025em',
-                maxWidth: '18ch',
-              }}
-            >
-              Private messaging, kept strictly between you.
-            </Heading>
-            <Text
-              type="supporting"
-              style={{
-                fontSize: '1rem',
-                lineHeight: 1.6,
-                maxWidth: '44ch',
-              }}
-            >
+        <div className="auth-brand-copy">
+          <h1 className="auth-headline">Private messaging, kept strictly between you.</h1>
+          {!isCompact && (
+            <p className="auth-subhead">
               A quiet, private space for everyday conversations and files — with no ads, no tracking, and no one listening in.
-            </Text>
-          </VStack>
+            </p>
+          )}
+        </div>
 
-          <VStack gap={4} width="100%" style={{ maxWidth: '440px' }}>
-            {highlights.map((item) => (
-              <HStack key={item.title} gap={3} align="start" width="100%">
-                <div
-                  style={{
-                    width: '32px',
-                    height: '32px',
-                    borderRadius: '8px',
-                    backgroundColor: 'var(--color-background-surface)',
-                    border: '1px solid var(--color-border)',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    flexShrink: 0,
-                    color: 'var(--color-icon-primary)',
-                  }}
-                >
-                  {item.icon}
+        {!isCompact && (
+          <div className="auth-chat-preview" aria-hidden="true">
+            <div className="auth-msg-row">
+              <span className="auth-msg-avatar">A</span>
+              <div className="auth-msg-col">
+                <span className="auth-msg-name">Ananya</span>
+                <div className="auth-bubble auth-bubble-in">
+                  Sent the final project slides — let me know once you open them.
+                  <span className="auth-bubble-meta">
+                    <LockIcon width={11} height={11} />
+                    Encrypted · 5:42 PM
+                  </span>
                 </div>
-                <VStack gap={0} hAlign="start" style={{ flex: 1, paddingTop: '1px' }}>
-                  <Text size="sm" style={{ fontWeight: 600 }}>
-                    {item.title}
-                  </Text>
-                  <Text type="supporting" size="sm" style={{ lineHeight: 1.45 }}>
-                    {item.desc}
-                  </Text>
-                </VStack>
-              </HStack>
-            ))}
-          </VStack>
-        </VStack>
+              </div>
+            </div>
 
-        {/* Auth Card */}
-        <Card width="100%" padding={5}>
+            <div className="auth-msg-row is-out">
+              <div className="auth-msg-col">
+                <div className="auth-bubble auth-bubble-out">
+                  Thanks! Opening them after class.
+                  <span className="auth-bubble-meta">5:44 PM · Read</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="auth-msg-row">
+              <span className="auth-msg-avatar is-spacer" />
+              <div className="auth-special auth-special-time">
+                <span className="auth-special-icon">
+                  <ClockIcon width={16} height={16} />
+                </span>
+                <span className="auth-special-text">
+                  <span className="auth-special-title">Time-locked message</span>
+                  <span className="auth-special-sub">Opens at 6:00 PM · Read receipt on open</span>
+                </span>
+              </div>
+            </div>
+
+            <div className="auth-msg-row is-out">
+              <div className="auth-special auth-special-file">
+                <span className="auth-special-icon">
+                  <FileIcon width={16} height={16} />
+                </span>
+                <span className="auth-special-text">
+                  <span className="auth-special-title">Project-Notes.pdf</span>
+                  <span className="auth-special-sub">Locked behind a question</span>
+                </span>
+                <LockIcon width={15} height={15} />
+              </div>
+            </div>
+          </div>
+        )}
+
+        {!isCompact && <p className="auth-brand-foot">No ads. No tracking. Only you hold your keys.</p>}
+      </section>
+
+      {/* Right: sign in / sign up */}
+      <main className="auth-form-panel">
+        <div className="auth-form-col">
           <form onSubmit={onSubmit}>
-            <VStack gap={4}>
-              <HStack gap={2} align="center">
-                <CypherChatLogo size={24} />
-                <VStack gap={0} hAlign="start">
-                  <Heading level={2}>
-                    {isRecover
-                      ? 'Recover Account'
-                      : isSignup
-                        ? 'Create Account'
-                        : 'Sign In'}
-                  </Heading>
-                  <Text type="supporting" size="sm">
-                    {isRecover
-                      ? 'Use one of the security keys you saved at sign-up.'
-                      : isSignup
-                        ? 'Your security keys will be ready right after you join.'
-                        : 'Welcome back to CypherChat.'}
-                  </Text>
-                </VStack>
-              </HStack>
+            <div className="auth-form-inner">
+              {!isRecover ? (
+                <div className="auth-tabs" role="tablist" aria-label="Sign in or create an account">
+                  <button
+                    type="button"
+                    role="tab"
+                    className={'auth-tab' + (!isSignup ? ' is-active' : '')}
+                    aria-selected={!isSignup}
+                    onClick={() => switchMode('login')}
+                  >
+                    Sign In
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    className={'auth-tab' + (isSignup ? ' is-active' : '')}
+                    aria-selected={isSignup}
+                    onClick={() => switchMode('signup')}
+                  >
+                    Create Account
+                  </button>
+                </div>
+              ) : null}
+
+              <div className="auth-form-head">
+                <Heading level={2} style={{ fontSize: '1.5rem', letterSpacing: '-0.02em', lineHeight: 1.2 }}>
+                  {isRecover
+                    ? 'Recover Account'
+                    : isSignup
+                      ? 'Create your account'
+                      : 'Welcome back'}
+                </Heading>
+                <Text type="supporting" size="sm">
+                  {isRecover
+                    ? 'Use one of the security keys you saved at sign-up.'
+                    : isSignup
+                      ? 'Your security keys will be ready right after you join.'
+                      : 'Sign in to continue to your conversations.'}
+                </Text>
+              </div>
 
               {error && <Banner status="error" title={error} />}
 
@@ -338,20 +336,22 @@ export function AuthPage({ mode }: { mode: 'login' | 'signup' }) {
                 </HStack>
               )}
 
-              <Button
-                type="submit"
-                variant="primary"
-                width="100%"
-                label={
-                  isRecover
-                    ? 'Reset Password & Sign In'
-                    : isSignup
-                      ? 'Create Account'
-                      : 'Sign In'
-                }
-                isLoading={busy}
-                isDisabled={busy || bioBusy}
-              />
+              <div className="auth-cta">
+                <Button
+                  type="submit"
+                  variant="primary"
+                  width="100%"
+                  label={
+                    isRecover
+                      ? 'Reset Password & Sign In'
+                      : isSignup
+                        ? 'Create Account'
+                        : 'Sign In'
+                  }
+                  isLoading={busy}
+                  isDisabled={busy || bioBusy}
+                />
+              </div>
 
               {!isSignup && !isRecover && bioAvailable && (
                 <Button
@@ -366,53 +366,53 @@ export function AuthPage({ mode }: { mode: 'login' | 'signup' }) {
                 />
               )}
 
-              <Divider />
-
-              {isRecover ? (
-                <HStack justify="center" width="100%">
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    label="Back to Sign In"
-                    onClick={() => {
-                      setView('login');
-                      setError(null);
-                    }}
-                  />
-                </HStack>
-              ) : isSignup ? (
-                <Text type="supporting" size="sm">
-                  Already have an account?{' '}
-                  <RouterLink to={returnTo ? `/login?returnTo=${encodeURIComponent(returnTo)}` : '/login'}>
-                    <Link>Sign in</Link>
-                  </RouterLink>
-                </Text>
-              ) : (
-                <VStack gap={2} width="100%" hAlign="start">
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    icon={<KeyIcon />}
-                    label="Recover account with Security Key"
-                    onClick={() => {
-                      setView('recover');
-                      setError(null);
-                    }}
-                  />
-                  <Text type="supporting" size="sm">
-                    No account yet?{' '}
-                    <RouterLink to={returnTo ? `/signup?returnTo=${encodeURIComponent(returnTo)}` : '/signup'}>
-                      <Link>Create one</Link>
+              <div className="auth-form-foot">
+                {isRecover ? (
+                  <div className="auth-foot-center">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      label="Back to Sign In"
+                      onClick={() => {
+                        setView('login');
+                        setError(null);
+                      }}
+                    />
+                  </div>
+                ) : isSignup ? (
+                  <p className="auth-foot-note">
+                    Already have an account?{' '}
+                    <RouterLink to={loginHref} onClick={() => setView('login')}>
+                      <Link>Sign in</Link>
                     </RouterLink>
-                  </Text>
-                </VStack>
-              )}
-            </VStack>
+                  </p>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      className="auth-recover"
+                      onClick={() => {
+                        setView('recover');
+                        setError(null);
+                      }}
+                    >
+                      <KeyIcon width={16} height={16} />
+                      Recover account with Security Key
+                    </button>
+                    <p className="auth-foot-note">
+                      No account yet?{' '}
+                      <RouterLink to={signupHref} onClick={() => setView('signup')}>
+                        <Link>Create one</Link>
+                      </RouterLink>
+                    </p>
+                  </>
+                )}
+              </div>
+            </div>
           </form>
-        </Card>
-      </div>
+        </div>
+      </main>
     </div>
   );
 }
