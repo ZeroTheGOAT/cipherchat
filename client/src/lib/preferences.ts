@@ -84,6 +84,7 @@ export function getChatThemeSpec(id: ChatThemeId | undefined): ChatThemeSpec {
 
 const KEY_THEMES = 'cc_chat_themes_v1';
 const KEY_PINNED = 'cc_pinned_chats_v1';
+const KEY_HIDDEN = 'cc_hidden_chats_v1';
 const KEY_UNREAD = 'cc_unread_counts_v1';
 const KEY_NOTIFS = 'cc_notification_settings_v1';
 
@@ -126,6 +127,15 @@ export function loadPinnedChats(): string[] {
 
 export function savePinnedChats(pinned: string[]): void {
   writeJson(KEY_PINNED, pinned);
+}
+
+export function loadHiddenChats(): string[] {
+  const v = readJson<unknown>(KEY_HIDDEN, []);
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+}
+
+export function saveHiddenChats(hidden: string[]): void {
+  writeJson(KEY_HIDDEN, hidden);
 }
 
 export function loadUnreadCounts(): Record<string, number> {
