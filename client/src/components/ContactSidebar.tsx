@@ -11,6 +11,7 @@ import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { List, ListItem } from '@astryxdesign/core/List';
 import { MoreMenu } from '@astryxdesign/core/MoreMenu';
 import { Tab, TabList } from '@astryxdesign/core/TabList';
+import { useToast } from '@astryxdesign/core/Toast';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { controller, useAppState } from '../state/app.tsx';
@@ -21,7 +22,11 @@ import { ProfileDialog } from './ProfileDialog.tsx';
 import { CypherChatLogo, PinIcon, PlusIcon, SearchIcon, XIcon } from './Icons.tsx';
 import type { ChatState, GroupState } from '../lib/controller.ts';
 
-type InboxTab = 'all' | 'chats' | 'groups' | 'hidden';
+type InboxTab = 'all' | 'chats' | 'groups';
+
+const OPEN_HIDDEN_CHATS_EVENT = 'cc:open-hidden-chats';
+const HIDDEN_TRIGGER = '#hidden';
+const HIDDEN_HINT = 'Chat hidden. Type #hidden in search or open Settings → Privacy to view.';
 
 function sidebarTime(at: number): string {
   const d = new Date(at);
@@ -56,17 +61,20 @@ function groupPreviewLine(g: GroupState, typingNames: string[]): string {
 
 export function ContactSidebar({ isMobile = false }: { isMobile?: boolean }) {
   const state = useAppState();
+  const showToast = useToast();
   const navigate = useNavigate();
   const { chatId: activeChatId, groupId: activeGroupId } = useParams();
   const [addOpen, setAddOpen] = useState(false);
   const [groupOpen, setGroupOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<'profile' | 'appearance'>('profile');
+  const [hiddenView, setHiddenView] = useState(false);
   const [tab, setTab] = useState<InboxTab>('all');
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [query, setQuery] = useState('');
 
-  const onHiddenTab = tab === 'hidden';
+  const onHiddenTab = hiddenView;
   const showChats = tab === 'all' || tab === 'chats' || onHiddenTab;
   const showGroups = tab === 'all' || tab === 'groups' || onHiddenTab;
   const pinnedSet = useMemo(() => new Set(state.pinnedChats), [state.pinnedChats]);
@@ -101,8 +109,47 @@ export function ContactSidebar({ isMobile = false }: { isMobile?: boolean }) {
   const applyBulkHidden = () => {
     if (selectedIds.length === 0) return;
     controller.setChatsHidden(selectedIds, !onHiddenTab);
+    if (!onHiddenTab) showToast({ body: HIDDEN_HINT });
     exitSelectMode();
   };
+  const toggleHiddenWithHint = (id: string) => {
+    const wasHidden = hiddenSet.has(id);
+    controller.toggleHideChat(id);
+    if (!wasHidden) showToast({ body: HIDDEN_HINT });
+  };
+  const openHiddenView = () => {
+    setHiddenView(true);
+    setQuery('');
+    exitSelectMode();
+  };
+  const closeHiddenView = () => {
+    setHiddenView(false);
+    setQuery('');
+    exitSelectMode();
+  };
+  const openSettings = (initial: 'profile' | 'appearance') => {
+    setSettingsTab(initial);
+    setAccountOpen(true);
+  };
+
+  // Discreet entry: typing #hidden in the inbox search opens the Hidden chats view.
+  useEffect(() => {
+    if (query.trim().toLowerCase() === HIDDEN_TRIGGER) openHiddenView();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [query]);
+
+  // Settings → Privacy → Hidden chats asks the inbox to open the Hidden chats view.
+  useEffect(() => {
+    const onOpen = () => {
+      setAccountOpen(false);
+      setHiddenView(true);
+      setQuery('');
+      setSelectMode(false);
+      setSelectedIds([]);
+    };
+    window.addEventListener(OPEN_HIDDEN_CHATS_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_HIDDEN_CHATS_EVENT, onOpen);
+  }, []);
   const q = query.trim().toLowerCase();
 
   const visibleChats = useMemo(() => {
@@ -150,8 +197,10 @@ export function ContactSidebar({ isMobile = false }: { isMobile?: boolean }) {
       height="100dvh"
       maxWidth={isMobile ? undefined : 360}
       gap={0}
+      className="cc-inbox-sidebar"
       style={{
         position: 'relative',
+        backgroundColor: 'var(--cc-sidebar-bg)',
         ...(isMobile ? {} : { borderInlineEnd: '1px solid var(--color-border)' }),
       }}
     >
@@ -160,7 +209,7 @@ export function ContactSidebar({ isMobile = false }: { isMobile?: boolean }) {
           <Avatar
             name={state.user?.username ?? '?'}
             size="md"
-            onClick={() => setAccountOpen(true)}
+            onClick={() => openSettings('profile')}
           />
           <VStack gap={0} hAlign="start">
             <HStack gap={1} align="center">
@@ -188,7 +237,8 @@ export function ContactSidebar({ isMobile = false }: { isMobile?: boolean }) {
                 },
                 { label: 'Add contact', onClick: () => setAddOpen(true) },
                 { label: 'Create group', onClick: () => setGroupOpen(true) },
-                { label: 'Profile & Settings', onClick: () => setAccountOpen(true) },
+                { label: 'App theme', onClick: () => openSettings('appearance') },
+                { label: 'Profile & Settings', onClick: () => openSettings('profile') },
               ]}
             />
           )}
@@ -225,20 +275,49 @@ export function ContactSidebar({ isMobile = false }: { isMobile?: boolean }) {
         </VStack>
       )}
 
-      <TabList
-        value={tab}
-        onChange={(v) => {
-          setTab(v as InboxTab);
-          setSelectedIds([]);
-        }}
-        layout="fill"
-        hasDivider
-      >
-        <Tab value="all" label="All" />
-        <Tab value="chats" label="Direct" />
-        <Tab value="groups" label="Groups" />
-        <Tab value="hidden" label={hiddenCount > 0 ? 'Hidden (' + hiddenCount + ')' : 'Hidden'} />
-      </TabList>
+      {onHiddenTab ? (
+        <HStack
+          gap={2}
+          align="center"
+          justify="between"
+          width="100%"
+          role="toolbar"
+          aria-label="Hidden chats"
+          style={{ padding: '6px 12px 6px 16px', borderBottom: '1px solid var(--color-border)' }}
+        >
+          <Text size="sm" weight="medium">
+            Hidden chats{hiddenCount > 0 ? ` (${hiddenCount})` : ''}
+          </Text>
+          <HStack gap={1} align="center">
+            {!selectMode && hiddenCount > 0 && (
+              <Button
+                variant="ghost"
+                size="sm"
+                label="Select"
+                onClick={() => {
+                  setSelectedIds([]);
+                  setSelectMode(true);
+                }}
+              />
+            )}
+            <Button variant="secondary" size="sm" label="Done" onClick={closeHiddenView} />
+          </HStack>
+        </HStack>
+      ) : (
+        <TabList
+          value={tab}
+          onChange={(v) => {
+            setTab(v as InboxTab);
+            setSelectedIds([]);
+          }}
+          layout="fill"
+          hasDivider
+        >
+          <Tab value="all" label="All" />
+          <Tab value="chats" label="Direct" />
+          <Tab value="groups" label="Groups" />
+        </TabList>
+      )}
 
       {selectMode && (
         <HStack
@@ -369,7 +448,7 @@ export function ContactSidebar({ isMobile = false }: { isMobile?: boolean }) {
                             },
                             {
                               label: isHidden ? 'Unhide chat' : 'Hide chat',
-                              onClick: () => controller.toggleHideChat(c.summary.chatId),
+                              onClick: () => toggleHiddenWithHint(c.summary.chatId),
                             },
                             {
                               label: 'Block user',
@@ -462,7 +541,7 @@ export function ContactSidebar({ isMobile = false }: { isMobile?: boolean }) {
                             },
                             {
                               label: isHidden ? 'Unhide chat' : 'Hide chat',
-                              onClick: () => controller.toggleHideChat(g.summary.groupId),
+                              onClick: () => toggleHiddenWithHint(g.summary.groupId),
                             },
                           ]}
                         />
@@ -512,7 +591,7 @@ export function ContactSidebar({ isMobile = false }: { isMobile?: boolean }) {
 
       <AddContactDialog isOpen={addOpen} onClose={() => setAddOpen(false)} />
       <CreateGroupDialog isOpen={groupOpen} onClose={() => setGroupOpen(false)} />
-      <ProfileDialog isOpen={accountOpen} onClose={() => setAccountOpen(false)} />
+      <ProfileDialog isOpen={accountOpen} initialTab={settingsTab} onClose={() => setAccountOpen(false)} />
     </VStack>
   );
 }

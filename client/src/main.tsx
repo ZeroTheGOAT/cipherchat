@@ -9,15 +9,26 @@ import { Theme } from '@astryxdesign/core/theme';
 import { themes, defaultThemeSlug } from './astryx-themes.ts';
 import { App } from './App.tsx';
 import { controller } from './lib/controller.ts';
+import { bootAppTheme, getAppTheme, subscribeAppTheme } from './lib/appTheme.ts';
+import { useSyncExternalStore } from 'react';
+
+bootAppTheme();
 
 void controller.bootstrap();
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <Theme theme={themes[defaultThemeSlug]}>
+function Root() {
+  const settings = useSyncExternalStore(subscribeAppTheme, getAppTheme, getAppTheme);
+  return (
+    <Theme theme={themes[defaultThemeSlug]} mode={settings.mode}>
       <BrowserRouter>
         <App />
       </BrowserRouter>
     </Theme>
+  );
+}
+
+createRoot(document.getElementById('root')!).render(
+  <StrictMode>
+    <Root />
   </StrictMode>,
 );

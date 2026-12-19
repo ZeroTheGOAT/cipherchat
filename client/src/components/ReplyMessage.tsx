@@ -57,8 +57,9 @@ export function ReplyDraft({ message, peerName, onCancel }: {
       paddingInline={3}
       paddingBlock={2}
       style={{
-        borderInlineStart: '2px solid var(--color-border-emphasized)',
-        borderRadius: 'var(--radius-sm, 6px)',
+        borderInlineStart: '3px solid var(--cc-selected-bar, var(--color-border-emphasized))',
+        borderRadius: '14px',
+        backgroundColor: 'var(--color-background-muted)',
       }}
     >
       <VStack gap={0} hAlign="start" style={{ flex: 1, minWidth: 0 }}>

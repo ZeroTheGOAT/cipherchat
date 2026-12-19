@@ -209,12 +209,14 @@ export function ConversationComposer({
 
       <VStack
         ref={composerRef}
+        className="cc-composer"
         gap={2}
         padding={3}
         width="100%"
         style={{
-          borderTop: '1px solid var(--color-border)',
-          backgroundColor: 'var(--color-background-body)',
+          border: '1px solid var(--color-border)',
+          borderRadius: '26px',
+          backgroundColor: 'var(--color-background-surface)',
           flexShrink: 0,
         }}
       >
@@ -230,7 +232,7 @@ export function ConversationComposer({
             width="100%"
             style={{
               border: '1px solid var(--color-border)',
-              borderRadius: '8px',
+              borderRadius: '16px',
             }}
           >
             <HStack gap={1} align="center">
@@ -285,8 +287,8 @@ export function ConversationComposer({
             paddingBlock={2}
             style={{
               border: '1px solid var(--color-border)',
-              borderRadius: '10px',
-              backgroundColor: 'var(--color-background-surface)',
+              borderRadius: '18px',
+              backgroundColor: 'var(--color-background-muted)',
             }}
           >
             <HStack gap={2} align="center">
