@@ -1,7 +1,6 @@
 import { useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react';
 import { ChatLayoutScrollButton, ChatMessageList, useChatStreamScroll } from '@astryxdesign/core/Chat';
 import { VStack } from '@astryxdesign/core/Layout';
-import type { DisplayMessage } from '../lib/controller.ts';
 import { useVisualViewport } from '../lib/useVisualViewport.ts';
 
 export function ConversationPane({ isMobile, children }: { isMobile: boolean; children: ReactNode }) {
@@ -27,7 +26,7 @@ export function ConversationPane({ isMobile, children }: { isMobile: boolean; ch
 }
 
 export function ConversationTranscript({ latest, composer, themeStyle, children }: {
-  latest?: DisplayMessage;
+  latest?: { messageId: string; direction: 'in' | 'out' };
   composer: ReactNode;
   themeStyle?: CSSProperties;
   children: ReactNode;

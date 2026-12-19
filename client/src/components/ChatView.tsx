@@ -14,6 +14,7 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { previewTextForPayload } from '@relayview/shared/payload';
 import { controller, useAppState, useChat } from '../state/app.tsx';
 import { getChatThemeSpec } from '../lib/preferences.ts';
+import { buildTimeline } from '../lib/timeline.ts';
 import { useChatWallpaper, wallpaperStyle } from '../lib/wallpapers.ts';
 import {
   ChevronDownIcon,
@@ -118,7 +119,20 @@ export function ChatView({ chatId, isMobile }: { chatId: string; isMobile: boole
     wallpaper?.active ? wallpaperStyle(wallpaper.dataUrl) : getChatThemeSpec(currentTheme).style;
   const timeLocks = state.timeLocksByChat[chatId] ?? [];
   const chatAlerts = state.timeLockAlerts.filter((a) => a.chatId === chatId);
-  const latest = chat.messages[chat.messages.length - 1];
+  // Regular and time-locked messages share one timeline ordered by send time.
+  const timeline = buildTimeline(chat.messages, timeLocks);
+  const newest = timeline[timeline.length - 1];
+  const latest = newest
+    ? {
+        messageId: newest.id,
+        direction:
+          newest.kind === 'message'
+            ? newest.message.direction
+            : newest.record.senderId === state.user?.id
+              ? ('out' as const)
+              : ('in' as const),
+      }
+    : undefined;
 
   return (
     <ConversationPane isMobile={isMobile}>
@@ -312,55 +326,60 @@ export function ChatView({ chatId, isMobile }: { chatId: string; isMobile: boole
           </ChatSystemMessage>
         ) : (
           <>
-            {chat.messages.map((m) => (
-              <ReplyMessage
-                key={m.messageId}
-                message={m}
-                quoted={m.payload?.replyToId ? messagesById.get(m.payload.replyToId) : undefined}
-                onReply={selectReply}
-                onJumpToMessage={jumpToMessage}
-                onEdit={(id, nextText) => controller.editMessage(chatId, id, nextText)}
-                onDelete={(id) => controller.deleteMessage(chatId, id)}
-                onToggleReaction={(id, emoji) => controller.toggleReaction(chatId, id, emoji)}
-                currentUserId={state.user?.id}
-                isHighlighted={highlightedId === m.messageId}
-                peerName={peer.username}
-                metadata={
-                  m.direction === 'out' && m.sendState === 'failed' ? (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      label="Retry"
-                      onClick={() => void controller.retrySend(chatId, m.messageId)}
+            {timeline.map((entry) => {
+              if (entry.kind === 'timelock') {
+                return (
+                  <TimeLockCard
+                    key={entry.id}
+                    record={entry.record}
+                    isOutgoing={entry.record.senderId === state.user?.id}
+                  />
+                );
+              }
+              const m = entry.message;
+              return (
+                <ReplyMessage
+                  key={m.messageId}
+                  message={m}
+                  quoted={m.payload?.replyToId ? messagesById.get(m.payload.replyToId) : undefined}
+                  onReply={selectReply}
+                  onJumpToMessage={jumpToMessage}
+                  onEdit={(id, nextText) => controller.editMessage(chatId, id, nextText)}
+                  onDelete={(id) => controller.deleteMessage(chatId, id)}
+                  onToggleReaction={(id, emoji) => controller.toggleReaction(chatId, id, emoji)}
+                  currentUserId={state.user?.id}
+                  isHighlighted={highlightedId === m.messageId}
+                  peerName={peer.username}
+                  metadata={
+                    m.direction === 'out' && m.sendState === 'failed' ? (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        label="Retry"
+                        onClick={() => void controller.retrySend(chatId, m.messageId)}
+                      />
+                    ) : undefined
+                  }
+                >
+                  {m.payload?.kind === 'media' ? (
+                    <MediaAttachment
+                      payload={m.payload}
+                      isOutgoing={m.direction === 'out'}
+                      senderName={m.direction === 'out' ? 'You' : peer.username}
                     />
-                  ) : undefined
-                }
-              >
-                {m.payload?.kind === 'media' ? (
-                  <MediaAttachment
-                    payload={m.payload}
-                    isOutgoing={m.direction === 'out'}
-                    senderName={m.direction === 'out' ? 'You' : peer.username}
-                  />
-                ) : m.payload?.kind === 'context_locked' ? (
-                  <ContextLockedCard
-                    payload={m.payload}
-                    isOutgoing={m.direction === 'out'}
-                    senderName={m.direction === 'out' ? 'You' : peer.username}
-                  />
-                ) : (
-                  m.plaintext ?? 'Unable to decrypt message'
-                )}
-              </ReplyMessage>
-            ))}
+                  ) : m.payload?.kind === 'context_locked' ? (
+                    <ContextLockedCard
+                      payload={m.payload}
+                      isOutgoing={m.direction === 'out'}
+                      senderName={m.direction === 'out' ? 'You' : peer.username}
+                    />
+                  ) : (
+                    m.plaintext ?? 'Unable to decrypt message'
+                  )}
+                </ReplyMessage>
+              );
+            })}
 
-            {timeLocks.map((tl) => (
-              <TimeLockCard
-                key={tl.messageId}
-                record={tl}
-                isOutgoing={tl.senderId === state.user?.id}
-              />
-            ))}
           </>
         )}
       </ConversationTranscript>
