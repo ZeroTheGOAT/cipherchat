@@ -69,6 +69,8 @@ export function TimeLockCard({
 
   return (
     <div
+      data-message-id={record.messageId}
+      data-timelock="true"
       style={{
         display: 'flex',
         justifyContent: isOutgoing ? 'flex-end' : 'flex-start',
