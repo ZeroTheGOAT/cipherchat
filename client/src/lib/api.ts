@@ -5,6 +5,8 @@
 
 import type {
   BlockedUser,
+  CallHistoryRecord,
+  RtcConfigResponse,
   DeviceSession,
   TimeLockRecord,
   WebAuthnCredentialInfo,
@@ -226,6 +228,11 @@ export const api = {
   pendingGroupMessages: () => call<{ messages: PendingGroupMessage[] }>('/api/groups/messages/pending'),
   ackGroupMessage: (messageId: string) =>
     call<{ ok: boolean }>('/api/groups/messages/ack', { method: 'POST', body: { messageId } }),
+
+  /* Voice & video calls */
+  rtcConfig: () => call<RtcConfigResponse>('/api/rtc-config'),
+  listCalls: () => call<{ calls: CallHistoryRecord[] }>('/api/calls'),
+  listChatCalls: (chatId: string) => call<{ calls: CallHistoryRecord[] }>(`/api/chats/${encodeURIComponent(chatId)}/calls`),
 
   /* LAN network discovery */
   networkInfo: () => call<NetworkInfo>('/api/network-info'),

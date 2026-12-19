@@ -15,6 +15,7 @@ import { io, type Socket } from 'socket.io-client';
 import type {
   BlockedUser,
   CallAnswerPayload,
+  CallHistoryRecord,
   ChatThemeId,
   NotificationSettings,
   TimeLockEvent,
@@ -218,6 +219,7 @@ export interface AppState {
   presence: Record<string, PresenceInfo>;
   typingByChat: Record<string, TypingEntry[]>;
   call: CallState;
+  callHistoryByChat: Record<string, CallHistoryRecord[]>;
   networkInfo: NetworkInfo | null;
   pendingRecoveryKeys: string[] | null;
   ownFingerprint: string | null;
@@ -246,6 +248,7 @@ const initialState: AppState = {
   presence: {},
   typingByChat: {},
   call: idleCallState,
+  callHistoryByChat: {},
   networkInfo: null,
   pendingRecoveryKeys: null,
   ownFingerprint: null,
@@ -277,11 +280,13 @@ class Controller {
   private remoteTypingTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private pendingMediaListens = new Set<string>();
   private callManager: WebRtcCallManager;
+  private rtcConfigLoaded = false;
 
   constructor() {
     this.callManager = new WebRtcCallManager(
       {
         emitOffer: (p) => this.socket?.emit('call:offer', p),
+        emitRinging: (p) => this.socket?.emit('call:ringing', p),
         emitAnswer: (p) => this.socket?.emit('call:answer', p),
         emitIce: (p) => this.socket?.emit('call:ice', p),
         emitReject: (p) => this.socket?.emit('call:reject', p),
@@ -344,7 +349,13 @@ class Controller {
   private async afterKeysReady(): Promise<void> {
     await Promise.all([this.refreshChats(), this.refreshGroups(), this.refreshBlocked()]);
     this.connectSocket();
-    await Promise.all([this.catchUpPending(), this.catchUpPendingGroupMessages(), this.refreshTimeLocks()]);
+    await Promise.all([
+      this.catchUpPending(),
+      this.catchUpPendingGroupMessages(),
+      this.refreshTimeLocks(),
+      this.refreshCallHistory(),
+      this.refreshRtcConfig(),
+    ]);
     void this.fetchNetworkInfo();
   }
 
@@ -511,6 +522,7 @@ class Controller {
 
   private resetSessionState(): void {
     this.callManager.cleanup();
+    this.rtcConfigLoaded = false;
     this.socket?.close();
     this.socket = null;
     this.keys = null;
@@ -856,7 +868,13 @@ class Controller {
 
   private connectSocket(): void {
     if (this.socket) return;
-    const socket = io({ path: '/socket.io', transports: ['websocket', 'polling'] });
+    const socket = io({
+      path: '/socket.io',
+      transports: ['polling', 'websocket'],
+      reconnection: true,
+      reconnectionDelay: 1000,
+      reconnectionDelayMax: 5000,
+    });
     this.socket = socket;
 
     socket.on('connect', () => {
@@ -865,6 +883,7 @@ class Controller {
       void this.catchUpPendingGroupMessages();
       void this.refreshChats();
       void this.refreshGroups();
+      void this.refreshCallHistory();
       void this.retryUnsent();
       for (const mediaId of this.pendingMediaListens) this.recordMediaListen(mediaId);
       const activeChat = this.state.chats.find((chat) => chat.summary.chatId === this.activeChatId);
@@ -959,10 +978,12 @@ class Controller {
 
     // WebRTC call signaling
     socket.on('call:offer', (payload: CallOfferPayload) => this.callManager.handleOffer(payload));
+    socket.on('call:ringing', (payload: CallControlPayload) => this.callManager.handleRinging(payload));
     socket.on('call:answer', (payload: CallAnswerPayload) => void this.callManager.handleAnswer(payload));
     socket.on('call:ice', (payload: CallIcePayload) => void this.callManager.handleIce(payload));
     socket.on('call:reject', (payload: CallControlPayload) => this.callManager.handleRemoteReject(payload));
     socket.on('call:hangup', (payload: CallControlPayload) => this.callManager.handleRemoteHangup(payload));
+    socket.on('call:history', (payload: { record: CallHistoryRecord }) => this.upsertCallHistory(payload.record));
   }
 
   /** Notify peer(s) that user is typing; automatically sends typing:stop after 2.5s idle. */
@@ -1017,13 +1038,61 @@ class Controller {
   /* WebRTC voice & video calls                                      */
   /* -------------------------------------------------------------- */
 
+  private async refreshRtcConfig(): Promise<void> {
+    const res = await api.rtcConfig();
+    if (res.ok && res.data.iceServers.length > 0) {
+      this.callManager.setIceServers(res.data.iceServers);
+      this.rtcConfigLoaded = true;
+    }
+  }
+
+  async refreshCallHistory(): Promise<void> {
+    const res = await api.listCalls();
+    if (!res.ok) return;
+    const grouped: Record<string, CallHistoryRecord[]> = {};
+    for (const rec of res.data.calls) {
+      const list = grouped[rec.chatId] ?? [];
+      list.push(rec);
+      grouped[rec.chatId] = list;
+    }
+    this.patch({ callHistoryByChat: grouped });
+  }
+
+  private upsertCallHistory(record: CallHistoryRecord): void {
+    const current = this.state.callHistoryByChat[record.chatId] ?? [];
+    const idx = current.findIndex((c) => c.callId === record.callId);
+    const next = idx >= 0 ? current.map((c, i) => (i === idx ? record : c)) : [...current, record];
+    next.sort((a, b) => new Date(a.startedAt).getTime() - new Date(b.startedAt).getTime());
+    this.patch({
+      callHistoryByChat: {
+        ...this.state.callHistoryByChat,
+        [record.chatId]: next,
+      },
+    });
+  }
+
   async startCall(chatId: string, kind: 'voice' | 'video'): Promise<void> {
     const chat = this.state.chats.find((c) => c.summary.chatId === chatId);
     if (!chat) return;
+    if (!this.socket?.connected) {
+      this.patch({
+        call: {
+          ...this.state.call,
+          error: 'Not connected to server. Please wait a moment and try again.',
+        },
+      });
+      return;
+    }
+    if (!this.rtcConfigLoaded) {
+      await this.refreshRtcConfig();
+    }
     await this.callManager.startCall(chatId, chat.summary.peer.id, chat.summary.peer.username, kind);
   }
 
   async acceptCall(): Promise<void> {
+    if (!this.rtcConfigLoaded) {
+      await this.refreshRtcConfig();
+    }
     await this.callManager.acceptCall();
   }
 
@@ -1041,6 +1110,10 @@ class Controller {
 
   toggleCallCamera(): void {
     this.callManager.toggleCamera();
+  }
+
+  async switchCallCamera(): Promise<void> {
+    await this.callManager.switchCamera();
   }
 
   clearCallError(): void {

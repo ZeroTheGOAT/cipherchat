@@ -21,6 +21,7 @@ import { mediaRoutes } from './routes-media.ts';
 import { groupRoutes } from './routes-groups.ts';
 import { webauthnRoutes } from './routes-webauthn.ts';
 import { timeLockRoutes, sweepExpiredTimeLocks } from './routes-timelock.ts';
+import { callRoutes } from './routes-calls.ts';
 import { setupRealtime, emitToUser, type Io } from './realtime.ts';
 import { sweepExpired } from './queue.ts';
 
@@ -68,6 +69,7 @@ export async function createRelayServer(config: ServerConfig): Promise<RunningSe
   app.use(groupRoutes(db.pool, config, io));
   app.use(webauthnRoutes(db.pool, config));
   app.use(timeLockRoutes(db.pool, config, io));
+  app.use(callRoutes(db.pool, config));
 
   app.get('/api/network-info', requireAuth, (_req, res) => {
     res.json({

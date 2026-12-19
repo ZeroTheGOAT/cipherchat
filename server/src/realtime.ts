@@ -11,13 +11,14 @@
 import { Server as SocketServer } from 'socket.io';
 import type { Server as HttpServer } from 'node:http';
 import type pg from 'pg';
-import type { ClientToServerEvents, ServerToClientEvents } from '@relayview/shared/types';
+import type { CallHistoryRecord, CallHistoryStatus, CallKind, ClientToServerEvents, ServerToClientEvents } from '@relayview/shared/types';
 import { isUuid } from '@relayview/shared/util';
 import { parseCookies } from './security.ts';
 import { lookupSession } from './auth.ts';
 import { getChatIfParticipant } from './routes-chats.ts';
 import { getGroupMemberIds, isGroupMember } from './routes-groups.ts';
 import type { ServerConfig } from './config.ts';
+import { finalizeCallRecord, markCallAnswered, recordCallStart } from './routes-calls.ts';
 
 export type Io = SocketServer<ClientToServerEvents, ServerToClientEvents>;
 
@@ -43,9 +44,22 @@ export function setupRealtime(httpServer: HttpServer, pool: pg.Pool, config: Ser
     // same-origin deployment: no CORS needed; cross-origin dev goes through the Vite proxy
     cors: { origin: false },
     serveClient: false,
+    // Keep WebSocket signaling alive through Render's reverse proxy
+    pingInterval: 15_000,
+    pingTimeout: 20_000,
   });
 
   const lastSeenMap = new Map<string, string>();
+  const activeCalls = new Map<
+    string,
+    { callId: string; chatId: string; callerId: string; calleeId: string; kind: CallKind }
+  >();
+
+  function broadcastCallHistory(record: CallHistoryRecord | null) {
+    if (!record) return;
+    emitToUser(io, record.callerId, 'call:history', { record });
+    emitToUser(io, record.calleeId, 'call:history', { record });
+  }
 
   async function isStealth(userId: string): Promise<boolean> {
     const { rows } = await pool.query<{ stealth_mode: boolean }>('SELECT stealth_mode FROM users WHERE id = $1', [userId]);
@@ -191,9 +205,38 @@ export function setupRealtime(httpServer: HttpServer, pool: pg.Pool, config: Ser
     };
 
     socket.on('call:offer', (payload) => {
+      if (!isUuid(payload.callId)) return;
       void canSignalPeer(payload.chatId, payload.toUserId)
-        .then((ok) => {
+        .then(async (ok) => {
           if (!ok) return;
+          const isRestart = !!payload.iceRestart || activeCalls.has(payload.callId);
+          if (!isRestart) {
+            await recordCallStart(pool, {
+              callId: payload.callId,
+              chatId: payload.chatId,
+              callerId: userId,
+              calleeId: payload.toUserId,
+              kind: payload.kind,
+            });
+            if (!isUserOnline(io, payload.toUserId)) {
+              const record = await finalizeCallRecord(pool, payload.callId, 'no_answer');
+              broadcastCallHistory(record);
+              emitToUser(io, userId, 'call:reject', {
+                callId: payload.callId,
+                chatId: payload.chatId,
+                fromUserId: payload.toUserId,
+                reason: 'offline',
+              });
+              return;
+            }
+            activeCalls.set(payload.callId, {
+              callId: payload.callId,
+              chatId: payload.chatId,
+              callerId: userId,
+              calleeId: payload.toUserId,
+              kind: payload.kind,
+            });
+          }
           emitToUser(io, payload.toUserId, 'call:offer', {
             callId: payload.callId,
             chatId: payload.chatId,
@@ -201,15 +244,32 @@ export function setupRealtime(httpServer: HttpServer, pool: pg.Pool, config: Ser
             fromUsername: username,
             kind: payload.kind,
             sdp: payload.sdp,
+            ...(payload.iceRestart ? { iceRestart: true } : {}),
+          });
+        })
+        .catch(() => {});
+    });
+
+    socket.on('call:ringing', (payload) => {
+      if (!isUuid(payload.callId)) return;
+      void canSignalPeer(payload.chatId, payload.toUserId)
+        .then((ok) => {
+          if (!ok) return;
+          emitToUser(io, payload.toUserId, 'call:ringing', {
+            callId: payload.callId,
+            chatId: payload.chatId,
+            fromUserId: userId,
           });
         })
         .catch(() => {});
     });
 
     socket.on('call:answer', (payload) => {
+      if (!isUuid(payload.callId)) return;
       void canSignalPeer(payload.chatId, payload.toUserId)
-        .then((ok) => {
+        .then(async (ok) => {
           if (!ok) return;
+          await markCallAnswered(pool, payload.callId);
           emitToUser(io, payload.toUserId, 'call:answer', {
             callId: payload.callId,
             chatId: payload.chatId,
@@ -221,6 +281,7 @@ export function setupRealtime(httpServer: HttpServer, pool: pg.Pool, config: Ser
     });
 
     socket.on('call:ice', (payload) => {
+      if (!isUuid(payload.callId)) return;
       void canSignalPeer(payload.chatId, payload.toUserId)
         .then((ok) => {
           if (!ok) return;
@@ -235,9 +296,15 @@ export function setupRealtime(httpServer: HttpServer, pool: pg.Pool, config: Ser
     });
 
     socket.on('call:reject', (payload) => {
+      if (!isUuid(payload.callId)) return;
       void canSignalPeer(payload.chatId, payload.toUserId)
-        .then((ok) => {
+        .then(async (ok) => {
           if (!ok) return;
+          activeCalls.delete(payload.callId);
+          const status: Exclude<CallHistoryStatus, 'ringing'> =
+            payload.reason === 'busy' ? 'missed' : 'declined';
+          const record = await finalizeCallRecord(pool, payload.callId, status);
+          broadcastCallHistory(record);
           emitToUser(io, payload.toUserId, 'call:reject', {
             callId: payload.callId,
             chatId: payload.chatId,
@@ -249,9 +316,19 @@ export function setupRealtime(httpServer: HttpServer, pool: pg.Pool, config: Ser
     });
 
     socket.on('call:hangup', (payload) => {
+      if (!isUuid(payload.callId)) return;
       void canSignalPeer(payload.chatId, payload.toUserId)
-        .then((ok) => {
+        .then(async (ok) => {
           if (!ok) return;
+          activeCalls.delete(payload.callId);
+          const status: Exclude<CallHistoryStatus, 'ringing'> =
+            payload.reason === 'no_answer'
+              ? 'no_answer'
+              : payload.reason === 'failed'
+                ? 'failed'
+                : 'cancelled';
+          const record = await finalizeCallRecord(pool, payload.callId, status);
+          broadcastCallHistory(record);
           emitToUser(io, payload.toUserId, 'call:hangup', {
             callId: payload.callId,
             chatId: payload.chatId,
@@ -263,7 +340,26 @@ export function setupRealtime(httpServer: HttpServer, pool: pg.Pool, config: Ser
     });
 
     socket.on('disconnect', () => {
-      if (!isUserOnline(io, userId)) void publishPresence(userId, true).catch(() => {});
+      if (!isUserOnline(io, userId)) {
+        void publishPresence(userId, true).catch(() => {});
+        for (const [cid, active] of activeCalls.entries()) {
+          if (active.callerId === userId || active.calleeId === userId) {
+            activeCalls.delete(cid);
+            const peerId = active.callerId === userId ? active.calleeId : active.callerId;
+            void finalizeCallRecord(pool, cid, 'cancelled')
+              .then((record) => {
+                broadcastCallHistory(record);
+                emitToUser(io, peerId, 'call:hangup', {
+                  callId: cid,
+                  chatId: active.chatId,
+                  fromUserId: userId,
+                  reason: 'disconnected',
+                });
+              })
+              .catch(() => {});
+          }
+        }
+      }
     });
   });
 

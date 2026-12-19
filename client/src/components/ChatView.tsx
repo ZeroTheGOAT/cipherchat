@@ -33,6 +33,7 @@ import { MediaAttachment } from './MediaAttachment.tsx';
 import { VerifyDialog } from './VerifyDialog.tsx';
 import { ContextLockedCard } from './ContextLockedCard.tsx';
 import { TimeLockCard } from './TimeLockCard.tsx';
+import { CallHistoryCard } from './CallHistoryCard.tsx';
 import { TimeLockComposerDialog } from './TimeLockComposerDialog.tsx';
 import { ContextLockComposerDialog } from './ContextLockComposerDialog.tsx';
 import { ChatThemeDialog } from './ChatThemeDialog.tsx';
@@ -118,9 +119,10 @@ export function ChatView({ chatId, isMobile }: { chatId: string; isMobile: boole
   const themeStyle =
     wallpaper?.active ? wallpaperStyle(wallpaper.dataUrl) : getChatThemeSpec(currentTheme).style;
   const timeLocks = state.timeLocksByChat[chatId] ?? [];
+  const callHistory = state.callHistoryByChat[chatId] ?? [];
   const chatAlerts = state.timeLockAlerts.filter((a) => a.chatId === chatId);
-  // Regular and time-locked messages share one timeline ordered by send time.
-  const timeline = buildTimeline(chat.messages, timeLocks);
+  // Regular messages, time-locked messages, and call history cards share one chronological timeline.
+  const timeline = buildTimeline(chat.messages, timeLocks, callHistory);
   const newest = timeline[timeline.length - 1];
   const latest = newest
     ? {
@@ -128,9 +130,13 @@ export function ChatView({ chatId, isMobile }: { chatId: string; isMobile: boole
         direction:
           newest.kind === 'message'
             ? newest.message.direction
-            : newest.record.senderId === state.user?.id
-              ? ('out' as const)
-              : ('in' as const),
+            : newest.kind === 'timelock'
+              ? newest.record.senderId === state.user?.id
+                ? ('out' as const)
+                : ('in' as const)
+              : newest.record.callerId === state.user?.id
+                ? ('out' as const)
+                : ('in' as const),
       }
     : undefined;
 
@@ -320,13 +326,24 @@ export function ChatView({ chatId, isMobile }: { chatId: string; isMobile: boole
           <HStack justify="center" padding={4}>
             <Spinner label="Decrypting messages…" />
           </HStack>
-        ) : chat.messages.length === 0 && timeLocks.length === 0 ? (
+        ) : chat.messages.length === 0 && timeLocks.length === 0 && callHistory.length === 0 ? (
           <ChatSystemMessage>
             {isVerified ? 'Messages are end-to-end encrypted.' : 'Verify this contact to start messaging.'}
           </ChatSystemMessage>
         ) : (
           <>
             {timeline.map((entry) => {
+              if (entry.kind === 'call') {
+                return (
+                  <CallHistoryCard
+                    key={entry.id}
+                    record={entry.record}
+                    isOutgoing={entry.record.callerId === state.user?.id}
+                    disabled={!isVerified || state.call.phase !== 'idle'}
+                    onCallBack={(kind) => void controller.startCall(chatId, kind)}
+                  />
+                );
+              }
               if (entry.kind === 'timelock') {
                 return (
                   <TimeLockCard

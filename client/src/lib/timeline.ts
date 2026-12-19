@@ -1,13 +1,14 @@
-import type { TimeLockRecord } from '@relayview/shared/types';
+import type { CallHistoryRecord, TimeLockRecord } from '@relayview/shared/types';
 import type { DisplayMessage } from './controller.ts';
 
 /**
- * One entry in a chat's transcript. Regular messages and time-locked messages
- * live in separate stores, but they share a single chronological timeline.
+ * One entry in a chat's transcript. Regular messages, time-locked messages,
+ * and call history cards share a single chronological timeline.
  */
 export type TimelineEntry =
   | { kind: 'message'; id: string; at: number; message: DisplayMessage }
-  | { kind: 'timelock'; id: string; at: number; record: TimeLockRecord };
+  | { kind: 'timelock'; id: string; at: number; record: TimeLockRecord }
+  | { kind: 'call'; id: string; at: number; record: CallHistoryRecord };
 
 function timeOf(iso: string | null | undefined): number | null {
   if (!iso) return null;
@@ -16,13 +17,15 @@ function timeOf(iso: string | null | undefined): number | null {
 }
 
 /**
- * Merge regular messages and time-locked messages into one timeline ordered by
- * when each item was sent (ascending). Regular messages keep their existing
- * order (clientSentAt, the sender's clock at send time). Time-locked messages are positioned by
- * their creation time, never by their unlock time, so newer messages sent
- * afterwards appear below them. Ties are broken deterministically by id.
+ * Merge regular messages, time-locked messages, and call history cards into one
+ * timeline ordered ascending by when each item started/was sent.
+ * Ties are broken deterministically by id.
  */
-export function buildTimeline(messages: DisplayMessage[], timeLocks: TimeLockRecord[]): TimelineEntry[] {
+export function buildTimeline(
+  messages: DisplayMessage[],
+  timeLocks: TimeLockRecord[],
+  calls: CallHistoryRecord[] = [],
+): TimelineEntry[] {
   const entries: TimelineEntry[] = [];
   const seen = new Set<string>();
 
@@ -45,6 +48,18 @@ export function buildTimeline(messages: DisplayMessage[], timeLocks: TimeLockRec
       kind: 'timelock',
       id: record.messageId,
       at: timeOf(record.createdAt) ?? timeOf(record.unlockAt) ?? 0,
+      record,
+    });
+  }
+
+  for (const record of calls) {
+    const key = `call:${record.callId}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    entries.push({
+      kind: 'call',
+      id: key,
+      at: timeOf(record.startedAt) ?? timeOf(record.endedAt) ?? 0,
       record,
     });
   }

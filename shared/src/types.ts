@@ -172,14 +172,49 @@ export interface NetworkInfo {
   isProduction: boolean;
 }
 
+export type CallKind = 'voice' | 'video';
+
+export type CallHistoryStatus =
+  | 'ringing'
+  | 'answered'
+  | 'missed'
+  | 'declined'
+  | 'cancelled'
+  | 'no_answer'
+  | 'failed';
+
+export interface CallHistoryRecord {
+  callId: string;
+  chatId: string;
+  callerId: string;
+  calleeId: string;
+  kind: CallKind;
+  status: CallHistoryStatus;
+  startedAt: string;
+  connectedAt: string | null;
+  endedAt: string | null;
+  durationSeconds: number;
+}
+
+export interface RtcIceServer {
+  urls: string | string[];
+  username?: string;
+  credential?: string;
+}
+
+export interface RtcConfigResponse {
+  iceServers: RtcIceServer[];
+}
+
 /** WebRTC signaling payloads (media itself is DTLS-SRTP encrypted peer-to-peer) */
 export interface CallOfferPayload {
   callId: string;
   chatId: string;
   fromUserId: string;
   fromUsername: string;
-  kind: 'voice' | 'video';
+  kind: CallKind;
   sdp: RTCSessionDescriptionInit;
+  iceRestart?: boolean;
 }
 
 export interface CallAnswerPayload {
@@ -218,10 +253,12 @@ export interface ServerToClientEvents {
   'group:key': (payload: WrappedSenderKey) => void;
   'group:message': (payload: { envelope: GroupEnvelope; acceptedAt: string }) => void;
   'call:offer': (payload: CallOfferPayload) => void;
+  'call:ringing': (payload: CallControlPayload) => void;
   'call:answer': (payload: CallAnswerPayload) => void;
   'call:ice': (payload: CallIcePayload) => void;
   'call:reject': (payload: CallControlPayload) => void;
   'call:hangup': (payload: CallControlPayload) => void;
+  'call:history': (payload: { record: CallHistoryRecord }) => void;
   'timelock:update': (payload: TimeLockEvent) => void;
 }
 
@@ -230,7 +267,8 @@ export interface ClientToServerEvents {
   'typing:start': (payload: { chatId: string; isGroup?: boolean }) => void;
   'typing:stop': (payload: { chatId: string; isGroup?: boolean }) => void;
   'chat:read': (payload: { chatId: string; messageIds: string[] }) => void;
-  'call:offer': (payload: { callId: string; chatId: string; toUserId: string; kind: 'voice' | 'video'; sdp: RTCSessionDescriptionInit }) => void;
+  'call:offer': (payload: { callId: string; chatId: string; toUserId: string; kind: CallKind; sdp: RTCSessionDescriptionInit; iceRestart?: boolean }) => void;
+  'call:ringing': (payload: { callId: string; chatId: string; toUserId: string }) => void;
   'call:answer': (payload: { callId: string; chatId: string; toUserId: string; sdp: RTCSessionDescriptionInit }) => void;
   'call:ice': (payload: { callId: string; chatId: string; toUserId: string; candidate: RTCIceCandidateInit }) => void;
   'call:reject': (payload: { callId: string; chatId: string; toUserId: string; reason?: string }) => void;
