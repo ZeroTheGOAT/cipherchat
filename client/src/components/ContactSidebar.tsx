@@ -25,7 +25,11 @@ import type { ChatState, GroupState } from '../lib/controller.ts';
 type InboxTab = 'all' | 'chats' | 'groups';
 
 const OPEN_HIDDEN_CHATS_EVENT = 'cc:open-hidden-chats';
-const HIDDEN_TRIGGER = '#hidden';
+function parseHiddenTrigger(raw: string): { matched: boolean; filter: string } {
+  const m = /^\s*#\s*hidden(?:\s+(.*))?$/i.exec(raw);
+  if (!m) return { matched: false, filter: '' };
+  return { matched: true, filter: (m[1] ?? '').trim() };
+}
 const HIDDEN_HINT = 'Chat hidden. Type #hidden in search or open Settings → Privacy to view.';
 
 function sidebarTime(at: number): string {
@@ -74,7 +78,8 @@ export function ContactSidebar({ isMobile = false }: { isMobile?: boolean }) {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [query, setQuery] = useState('');
 
-  const onHiddenTab = hiddenView;
+  const triggerMatch = parseHiddenTrigger(query);
+  const onHiddenTab = hiddenView || triggerMatch.matched;
   const showChats = tab === 'all' || tab === 'chats' || onHiddenTab;
   const showGroups = tab === 'all' || tab === 'groups' || onHiddenTab;
   const pinnedSet = useMemo(() => new Set(state.pinnedChats), [state.pinnedChats]);
@@ -132,9 +137,26 @@ export function ContactSidebar({ isMobile = false }: { isMobile?: boolean }) {
     setAccountOpen(true);
   };
 
-  // Discreet entry: typing #hidden in the inbox search opens the Hidden chats view.
+  const handleSearchChange = (next: string) => {
+    const parsed = parseHiddenTrigger(next);
+    if (parsed.matched) {
+      setHiddenView(true);
+      exitSelectMode();
+      // Keep any trailing search term (e.g. "#hidden alice" -> "alice"), clear bare "#hidden"
+      setQuery(parsed.filter);
+      return;
+    }
+    setQuery(next);
+  };
+
+  // Fallback safeguard for IME / programmatic input changes that set "#hidden"
   useEffect(() => {
-    if (query.trim().toLowerCase() === HIDDEN_TRIGGER) openHiddenView();
+    const parsed = parseHiddenTrigger(query);
+    if (parsed.matched) {
+      setHiddenView(true);
+      exitSelectMode();
+      setQuery(parsed.filter);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query]);
 
@@ -150,7 +172,7 @@ export function ContactSidebar({ isMobile = false }: { isMobile?: boolean }) {
     window.addEventListener(OPEN_HIDDEN_CHATS_EVENT, onOpen);
     return () => window.removeEventListener(OPEN_HIDDEN_CHATS_EVENT, onOpen);
   }, []);
-  const q = query.trim().toLowerCase();
+  const q = (triggerMatch.matched ? triggerMatch.filter : query).trim().toLowerCase();
 
   const visibleChats = useMemo(() => {
     if (!showChats) return [];
@@ -254,7 +276,7 @@ export function ContactSidebar({ isMobile = false }: { isMobile?: boolean }) {
               label="Search chats" isLabelHidden
               placeholder="Search chats…"
               value={query}
-              onChange={setQuery}
+              onChange={handleSearchChange}
             />
           </div>
           {query && (
