@@ -164,7 +164,7 @@ export function ContactSidebar({ isMobile = false }: { isMobile?: boolean }) {
           />
           <VStack gap={0} hAlign="start">
             <HStack gap={1} align="center">
-              <CypherChatLogo size={18} />
+              <span className="cc-brand-logo" style={{ display: "inline-flex" }}><CypherChatLogo size={18} /></span>
               <Heading level={2}>CypherChat</Heading>
             </HStack>
             <Text type="supporting" size="sm">
@@ -337,6 +337,7 @@ export function ContactSidebar({ isMobile = false }: { isMobile?: boolean }) {
                           {unread > 0 && (
                             <span
                               aria-label={`${unread} unread`}
+                              className="cc-unread-badge"
                               style={{
                                 minWidth: '18px',
                                 height: '18px',
@@ -429,6 +430,7 @@ export function ContactSidebar({ isMobile = false }: { isMobile?: boolean }) {
                           {unread > 0 && (
                             <span
                               aria-label={`${unread} unread`}
+                              className="cc-unread-badge"
                               style={{
                                 minWidth: '18px',
                                 height: '18px',
@@ -484,6 +486,7 @@ export function ContactSidebar({ isMobile = false }: { isMobile?: boolean }) {
       <button
         type="button"
         aria-label="New chat"
+        className="cc-fab"
         title="New chat"
         onClick={() => setAddOpen(true)}
         style={{
@@ -493,7 +496,7 @@ export function ContactSidebar({ isMobile = false }: { isMobile?: boolean }) {
           width: '48px',
           height: '48px',
           borderRadius: '50%',
-          border: '1px solid var(--color-border)',
+          border: "1px solid var(--color-border)",
           background: 'var(--color-accent)',
           color: 'var(--color-on-accent)',
           display: 'inline-flex',
