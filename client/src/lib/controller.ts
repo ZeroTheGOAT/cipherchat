@@ -70,9 +70,11 @@ import {
   loadChatThemes,
   loadNotificationSettings,
   loadPinnedChats,
+  loadHiddenChats,
   loadUnreadCounts,
   playNotificationTone,
   saveChatThemes,
+  saveHiddenChats,
   saveNotificationSettings,
   savePinnedChats,
   saveUnreadCounts,
@@ -221,6 +223,8 @@ export interface AppState {
   ownFingerprint: string | null;
   chatThemes: Record<string, ChatThemeId>;
   pinnedChats: string[];
+  /** Chat/group ids hidden from the main inbox (stored locally, same as pins). */
+  hiddenChats: string[];
   unreadCounts: Record<string, number>;
   notifications: NotificationSettings;
   blockedUsers: BlockedUser[];
@@ -247,6 +251,7 @@ const initialState: AppState = {
   ownFingerprint: null,
   chatThemes: loadChatThemes(),
   pinnedChats: loadPinnedChats(),
+  hiddenChats: loadHiddenChats(),
   unreadCounts: loadUnreadCounts(),
   notifications: loadNotificationSettings(),
   blockedUsers: [],
@@ -431,6 +436,21 @@ class Controller {
     const next = [...set];
     savePinnedChats(next);
     this.patch({ pinnedChats: next });
+  }
+
+  setChatsHidden(ids: string[], hidden: boolean): void {
+    const set = new Set(this.state.hiddenChats);
+    for (const id of ids) {
+      if (hidden) set.add(id);
+      else set.delete(id);
+    }
+    const next = [...set];
+    saveHiddenChats(next);
+    this.patch({ hiddenChats: next });
+  }
+
+  toggleHideChat(id: string): void {
+    this.setChatsHidden([id], !this.state.hiddenChats.includes(id));
   }
 
   clearUnread(id: string): void {

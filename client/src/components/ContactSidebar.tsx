@@ -1,6 +1,8 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Avatar, AvatarStatusDot } from '@astryxdesign/core/Avatar';
+import { Button } from '@astryxdesign/core/Button';
+import { CheckboxInput } from '@astryxdesign/core/CheckboxInput';
 import { Banner } from '@astryxdesign/core/Banner';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { Heading } from '@astryxdesign/core/Heading';
@@ -18,6 +20,8 @@ import { CreateGroupDialog } from './CreateGroupDialog.tsx';
 import { ProfileDialog } from './ProfileDialog.tsx';
 import { CypherChatLogo, PinIcon, PlusIcon, SearchIcon, XIcon } from './Icons.tsx';
 import type { ChatState, GroupState } from '../lib/controller.ts';
+
+type InboxTab = 'all' | 'chats' | 'groups' | 'hidden';
 
 function sidebarTime(at: number): string {
   const d = new Date(at);
@@ -57,47 +61,85 @@ export function ContactSidebar({ isMobile = false }: { isMobile?: boolean }) {
   const [addOpen, setAddOpen] = useState(false);
   const [groupOpen, setGroupOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
-  const [tab, setTab] = useState<'all' | 'chats' | 'groups'>('all');
+  const [tab, setTab] = useState<InboxTab>('all');
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [query, setQuery] = useState('');
 
-  const showChats = tab === 'all' || tab === 'chats';
-  const showGroups = tab === 'all' || tab === 'groups';
+  const onHiddenTab = tab === 'hidden';
+  const showChats = tab === 'all' || tab === 'chats' || onHiddenTab;
+  const showGroups = tab === 'all' || tab === 'groups' || onHiddenTab;
   const pinnedSet = useMemo(() => new Set(state.pinnedChats), [state.pinnedChats]);
+  const hiddenSet = useMemo(() => new Set(state.hiddenChats), [state.hiddenChats]);
+  const hiddenCount = useMemo(
+    () =>
+      state.chats.filter((c) => hiddenSet.has(c.summary.chatId)).length +
+      state.groups.filter((g) => hiddenSet.has(g.summary.groupId)).length,
+    [state.chats, state.groups, hiddenSet],
+  );
+  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+
+  const exitSelectMode = () => {
+    setSelectMode(false);
+    setSelectedIds([]);
+  };
+  const toggleSelected = (id: string) =>
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+
+  useEffect(() => {
+    if (!selectMode) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSelectMode(false);
+        setSelectedIds([]);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [selectMode]);
+
+  const applyBulkHidden = () => {
+    if (selectedIds.length === 0) return;
+    controller.setChatsHidden(selectedIds, !onHiddenTab);
+    exitSelectMode();
+  };
   const q = query.trim().toLowerCase();
 
   const visibleChats = useMemo(() => {
     if (!showChats) return [];
+    const inTab = state.chats.filter((c) => hiddenSet.has(c.summary.chatId) === onHiddenTab);
     const filtered = q
-      ? state.chats.filter(
+      ? inTab.filter(
           (c) =>
             c.summary.peer.username.toLowerCase().includes(q) ||
             (c.preview?.text ?? '').toLowerCase().includes(q),
         )
-      : state.chats;
+      : inTab;
     return [...filtered].sort((a, b) => {
       const aPin = pinnedSet.has(a.summary.chatId) ? 1 : 0;
       const bPin = pinnedSet.has(b.summary.chatId) ? 1 : 0;
       if (aPin !== bPin) return bPin - aPin;
       return (b.preview?.at ?? 0) - (a.preview?.at ?? 0);
     });
-  }, [showChats, state.chats, q, pinnedSet]);
+  }, [showChats, onHiddenTab, state.chats, q, pinnedSet, hiddenSet]);
 
   const visibleGroups = useMemo(() => {
     if (!showGroups) return [];
+    const inTab = state.groups.filter((g) => hiddenSet.has(g.summary.groupId) === onHiddenTab);
     const filtered = q
-      ? state.groups.filter(
+      ? inTab.filter(
           (g) =>
             g.summary.name.toLowerCase().includes(q) ||
             (g.preview?.text ?? '').toLowerCase().includes(q),
         )
-      : state.groups;
+      : inTab;
     return [...filtered].sort((a, b) => {
       const aPin = pinnedSet.has(a.summary.groupId) ? 1 : 0;
       const bPin = pinnedSet.has(b.summary.groupId) ? 1 : 0;
       if (aPin !== bPin) return bPin - aPin;
       return (b.preview?.at ?? 0) - (a.preview?.at ?? 0);
     });
-  }, [showGroups, state.groups, q, pinnedSet]);
+  }, [showGroups, onHiddenTab, state.groups, q, pinnedSet, hiddenSet]);
 
   const totalVisible = visibleChats.length + visibleGroups.length;
 
@@ -137,6 +179,13 @@ export function ContactSidebar({ isMobile = false }: { isMobile?: boolean }) {
               alignment="end"
               items={[
                 { label: 'Invite link', onClick: openInvite },
+                {
+                  label: 'Select chats',
+                  onClick: () => {
+                    setSelectedIds([]);
+                    setSelectMode(true);
+                  },
+                },
                 { label: 'Add contact', onClick: () => setAddOpen(true) },
                 { label: 'Create group', onClick: () => setGroupOpen(true) },
                 { label: 'Profile & Settings', onClick: () => setAccountOpen(true) },
@@ -176,14 +225,63 @@ export function ContactSidebar({ isMobile = false }: { isMobile?: boolean }) {
         </VStack>
       )}
 
-      <TabList value={tab} onChange={(v) => setTab(v as 'all' | 'chats' | 'groups')} layout="fill" hasDivider>
+      <TabList
+        value={tab}
+        onChange={(v) => {
+          setTab(v as InboxTab);
+          setSelectedIds([]);
+        }}
+        layout="fill"
+        hasDivider
+      >
         <Tab value="all" label="All" />
         <Tab value="chats" label="Direct" />
         <Tab value="groups" label="Groups" />
+        <Tab value="hidden" label={hiddenCount > 0 ? 'Hidden (' + hiddenCount + ')' : 'Hidden'} />
       </TabList>
 
+      {selectMode && (
+        <HStack
+          gap={2}
+          align="center"
+          justify="between"
+          width="100%"
+          role="toolbar"
+          aria-label="Select chats actions"
+          style={{
+            padding: '8px 12px',
+            borderBottom: '1px solid var(--color-border)',
+            background: 'var(--color-background-surface)',
+          }}
+        >
+          <Text size="sm" weight="medium">
+            {selectedIds.length} selected
+          </Text>
+          <HStack gap={1} align="center">
+            <Button
+              variant="secondary"
+              size="sm"
+              label={onHiddenTab ? 'Unhide' : 'Hide'}
+              isDisabled={selectedIds.length === 0}
+              onClick={applyBulkHidden}
+            />
+            <Button variant="ghost" size="sm" label="Cancel" onClick={exitSelectMode} />
+          </HStack>
+        </HStack>
+      )}
+
       {totalVisible === 0 ? (
-        <EmptyState title={q ? 'No matching chats' : tab === 'groups' ? 'No groups yet' : 'No chats yet'} />
+        <EmptyState
+          title={
+            q
+              ? 'No matching chats'
+              : onHiddenTab
+                ? 'No hidden chats'
+                : tab === 'groups'
+                  ? 'No groups yet'
+                  : 'No chats yet'
+          }
+        />
       ) : (
         <VStack isScrollable padding={2} gap={1} width="100%" style={{ flex: 1, paddingBottom: '76px' }}>
           <List>
@@ -191,7 +289,9 @@ export function ContactSidebar({ isMobile = false }: { isMobile?: boolean }) {
               const online = !!state.presence[c.summary.peer.id]?.online;
               const isTyping = (state.typingByChat[c.summary.chatId]?.length ?? 0) > 0;
               const isPinned = pinnedSet.has(c.summary.chatId);
+              const isHidden = hiddenSet.has(c.summary.chatId);
               const unread = state.unreadCounts[c.summary.chatId] ?? 0;
+              const isChecked = selectedSet.has(c.summary.chatId);
               return (
                 <ListItem
                   key={c.summary.chatId}
@@ -199,11 +299,30 @@ export function ContactSidebar({ isMobile = false }: { isMobile?: boolean }) {
                   label={c.summary.peer.username}
                   description={previewLine(c, isTyping)}
                   startContent={
+                    selectMode ? (
+                      <HStack gap={2} align="center">
+                        <div onClick={(e) => e.stopPropagation()} style={{ display: 'inline-flex' }}>
+                          <CheckboxInput
+                            label={'Select ' + c.summary.peer.username}
+                            isLabelHidden
+                            size="sm"
+                            value={isChecked}
+                            onChange={() => toggleSelected(c.summary.chatId)}
+                          />
+                        </div>
+                        <Avatar
+                          name={c.summary.peer.username}
+                          size="md"
+                          status={online ? <AvatarStatusDot variant="success" label="Online" /> : undefined}
+                        />
+                      </HStack>
+                    ) : (
                     <Avatar
                       name={c.summary.peer.username}
                       size="md"
                       status={online ? <AvatarStatusDot variant="success" label="Online" /> : undefined}
                     />
+                    )
                   }
                   endContent={
                     <HStack gap={1} align="center">
@@ -237,6 +356,7 @@ export function ContactSidebar({ isMobile = false }: { isMobile?: boolean }) {
                           )}
                         </HStack>
                       </VStack>
+                      {!selectMode && (
                       <div onClick={(e) => e.stopPropagation()}>
                         <MoreMenu
                           label={`Options for ${c.summary.peer.username}`}
@@ -247,16 +367,21 @@ export function ContactSidebar({ isMobile = false }: { isMobile?: boolean }) {
                               onClick: () => controller.togglePinChat(c.summary.chatId),
                             },
                             {
+                              label: isHidden ? 'Unhide chat' : 'Hide chat',
+                              onClick: () => controller.toggleHideChat(c.summary.chatId),
+                            },
+                            {
                               label: 'Block user',
                               onClick: () => void controller.blockUser({ userId: c.summary.peer.id }),
                             },
                           ]}
                         />
                       </div>
+                      )}
                     </HStack>
                   }
-                  isSelected={activeChatId === c.summary.chatId}
-                  onClick={() => navigate(`/chat/${c.summary.chatId}`)}
+                  isSelected={selectMode ? isChecked : activeChatId === c.summary.chatId}
+                  onClick={() => (selectMode ? toggleSelected(c.summary.chatId) : navigate(`/chat/${c.summary.chatId}`))}
                 />
               );
             })}
@@ -264,14 +389,33 @@ export function ContactSidebar({ isMobile = false }: { isMobile?: boolean }) {
             {visibleGroups.map((g) => {
               const typingNames = (state.typingByChat[g.summary.groupId] ?? []).map((t) => t.username);
               const isPinned = pinnedSet.has(g.summary.groupId);
+              const isHidden = hiddenSet.has(g.summary.groupId);
               const unread = state.unreadCounts[g.summary.groupId] ?? 0;
+              const isChecked = selectedSet.has(g.summary.groupId);
               return (
                 <ListItem
                   key={g.summary.groupId}
                   itemKey={g.summary.groupId}
                   label={g.summary.name}
                   description={groupPreviewLine(g, typingNames)}
-                  startContent={<Avatar name={g.summary.name} size="md" />}
+                  startContent={
+                    selectMode ? (
+                      <HStack gap={2} align="center">
+                        <div onClick={(e) => e.stopPropagation()} style={{ display: 'inline-flex' }}>
+                          <CheckboxInput
+                            label={'Select ' + g.summary.name}
+                            isLabelHidden
+                            size="sm"
+                            value={isChecked}
+                            onChange={() => toggleSelected(g.summary.groupId)}
+                          />
+                        </div>
+                        <Avatar name={g.summary.name} size="md" />
+                      </HStack>
+                    ) : (
+                      <Avatar name={g.summary.name} size="md" />
+                    )
+                  }
                   endContent={
                     <HStack gap={1} align="center">
                       <VStack gap={1} hAlign="end">
@@ -304,6 +448,7 @@ export function ContactSidebar({ isMobile = false }: { isMobile?: boolean }) {
                           )}
                         </HStack>
                       </VStack>
+                      {!selectMode && (
                       <div onClick={(e) => e.stopPropagation()}>
                         <MoreMenu
                           label={`Options for ${g.summary.name}`}
@@ -313,13 +458,20 @@ export function ContactSidebar({ isMobile = false }: { isMobile?: boolean }) {
                               label: isPinned ? 'Unpin group' : 'Pin group',
                               onClick: () => controller.togglePinChat(g.summary.groupId),
                             },
+                            {
+                              label: isHidden ? 'Unhide chat' : 'Hide chat',
+                              onClick: () => controller.toggleHideChat(g.summary.groupId),
+                            },
                           ]}
                         />
                       </div>
+                      )}
                     </HStack>
                   }
-                  isSelected={activeGroupId === g.summary.groupId}
-                  onClick={() => navigate(`/group/${g.summary.groupId}`)}
+                  isSelected={selectMode ? isChecked : activeGroupId === g.summary.groupId}
+                  onClick={() =>
+                    selectMode ? toggleSelected(g.summary.groupId) : navigate(`/group/${g.summary.groupId}`)
+                  }
                 />
               );
             })}
@@ -328,6 +480,7 @@ export function ContactSidebar({ isMobile = false }: { isMobile?: boolean }) {
       )}
 
       {/* Floating New Chat button */}
+      {!selectMode && (
       <button
         type="button"
         aria-label="New chat"
@@ -352,6 +505,7 @@ export function ContactSidebar({ isMobile = false }: { isMobile?: boolean }) {
       >
         <PlusIcon width={20} height={20} />
       </button>
+      )}
 
       <AddContactDialog isOpen={addOpen} onClose={() => setAddOpen(false)} />
       <CreateGroupDialog isOpen={groupOpen} onClose={() => setGroupOpen(false)} />
