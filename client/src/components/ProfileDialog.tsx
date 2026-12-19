@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Avatar } from '@astryxdesign/core/Avatar';
 import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
@@ -16,11 +16,19 @@ import { useAppState, controller } from '../state/app.tsx';
 import { api } from '../lib/api.ts';
 import { enrollBiometricCredential, isBiometricAvailable } from '../lib/webauthn.ts';
 import { RecoveryKeysDialog } from './RecoveryKeysDialog.tsx';
+import {
+  APP_THEME_PRESETS,
+  getAppTheme,
+  subscribeAppTheme,
+  updateAppTheme,
+  type ColorMode,
+} from '../lib/appTheme.ts';
+const OPEN_HIDDEN_CHATS_EVENT = 'cc:open-hidden-chats';
 import { FingerprintIcon, KeyIcon, ShieldIcon } from './Icons.tsx';
 
 const USERNAME_RE = /^[a-z0-9_]{3,20}$/;
 
-type SettingsTab = 'profile' | 'privacy' | 'security' | 'blocked' | 'devices' | 'notifications';
+type SettingsTab = 'profile' | 'appearance' | 'privacy' | 'security' | 'blocked' | 'devices' | 'notifications';
 
 function errorMessage(error: string | undefined, fallback: string): string {
   switch (error) {
@@ -45,7 +53,110 @@ function errorMessage(error: string | undefined, fallback: string): string {
   }
 }
 
-export function ProfileDialog({ isOpen, onClose }: { isOpen: boolean; onClose: () => void }) {
+function AppearanceSettings() {
+  const settings = useSyncExternalStore(subscribeAppTheme, getAppTheme, getAppTheme);
+  const modes: { id: ColorMode; label: string }[] = [
+    { id: 'system', label: 'System' },
+    { id: 'light', label: 'Light' },
+    { id: 'dark', label: 'Dark' },
+  ];
+  return (
+    <VStack gap={4} width="100%" hAlign="start">
+      <VStack gap={1} hAlign="start">
+        <Heading level={3}>Appearance</Heading>
+        <Text type="supporting" size="sm">
+          Pick a color theme for the whole app, including the inbox sidebar. Changes apply instantly and are saved on this device.
+        </Text>
+      </VStack>
+
+      <VStack gap={2} hAlign="start" width="100%">
+        <Text size="sm" weight="medium">Mode</Text>
+        <div className="cc-mode-group" role="radiogroup" aria-label="Light or dark mode">
+          {modes.map((m) => (
+            <button
+              key={m.id}
+              type="button"
+              role="radio"
+              aria-checked={settings.mode === m.id}
+              onClick={() => updateAppTheme({ mode: m.id })}
+            >
+              {m.label}
+            </button>
+          ))}
+        </div>
+      </VStack>
+
+      <VStack gap={2} hAlign="start" width="100%">
+        <Text size="sm" weight="medium">App theme</Text>
+        <div className="cc-theme-grid" role="radiogroup" aria-label="App theme">
+          {APP_THEME_PRESETS.map((preset) => (
+            <button
+              key={preset.id}
+              type="button"
+              role="radio"
+              aria-checked={settings.preset === preset.id}
+              aria-label={preset.name}
+              className="cc-theme-option"
+              onClick={() => updateAppTheme({ preset: preset.id })}
+            >
+              <span className="cc-theme-dots" aria-hidden="true">
+                {preset.dots.map((c, i) => (
+                  <span key={i} style={{ background: c }} />
+                ))}
+              </span>
+              <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', textAlign: 'left', minWidth: 0 }}>
+                <span style={{ fontSize: '0.9rem', fontWeight: 600 }}>{preset.name}</span>
+                <span style={{ fontSize: '0.74rem', color: 'var(--color-text-secondary)' }}>{preset.description}</span>
+              </span>
+            </button>
+          ))}
+        </div>
+      </VStack>
+
+      <VStack gap={2} hAlign="start" width="100%">
+        <Text size="sm" weight="medium">Custom color</Text>
+        <HStack
+          gap={3}
+          align="center"
+          width="100%"
+          style={{
+            padding: '10px 12px',
+            borderRadius: '14px',
+            border: settings.preset === 'custom' ? '1px solid var(--cc-selected-bar)' : '1px solid var(--color-border)',
+            background: settings.preset === 'custom' ? 'var(--cc-selected-bg)' : 'var(--color-background-surface)',
+          }}
+        >
+          <input
+            type="color"
+            className="cc-color-input"
+            aria-label="Custom accent color"
+            value={settings.customColor}
+            onChange={(e) => updateAppTheme({ preset: 'custom', customColor: e.target.value.toLowerCase() })}
+          />
+          <VStack gap={0} hAlign="start" style={{ flex: 1, minWidth: 0 }}>
+            <Text size="sm" weight="medium">
+              {settings.preset === 'custom' ? 'Custom color in use' : 'Choose any color'}
+            </Text>
+            <Text type="supporting" size="sm">
+              Sidebar, highlights, bubbles and buttons are matched to it automatically.
+            </Text>
+          </VStack>
+          <Text type="supporting" size="sm">{settings.customColor.toUpperCase()}</Text>
+        </HStack>
+      </VStack>
+    </VStack>
+  );
+}
+
+export function ProfileDialog({
+  isOpen,
+  onClose,
+  initialTab = 'profile',
+}: {
+  isOpen: boolean;
+  onClose: () => void;
+  initialTab?: 'profile' | 'appearance';
+}) {
   const state = useAppState();
   const showToast = useToast();
   const backupFileRef = useRef<HTMLInputElement | null>(null);
@@ -108,7 +219,7 @@ export function ProfileDialog({ isOpen, onClose }: { isOpen: boolean; onClose: (
 
   useEffect(() => {
     if (!isOpen) return;
-    setTab('profile');
+    setTab(initialTab);
     setEditingUsername(false);
     setUsernameDraft('');
     setUsernameError(null);
@@ -355,12 +466,13 @@ export function ProfileDialog({ isOpen, onClose }: { isOpen: boolean; onClose: (
 
   return (
     <>
-      <Dialog isOpen={isOpen} onOpenChange={(open) => (open ? null : onClose())} width={540} maxHeight="88dvh">
+      <Dialog isOpen={isOpen} onOpenChange={(open) => (open ? null : onClose())} width={640} maxHeight="88dvh">
         <VStack gap={3} width="100%">
           <DialogHeader title="Profile & Settings" />
 
           <TabList value={tab} onChange={(v) => setTab(v as SettingsTab)} layout="fill" hasDivider>
             <Tab value="profile" label="Profile" />
+            <Tab value="appearance" label="Appearance" />
             <Tab value="privacy" label="Privacy" />
             <Tab value="security" label="Security" />
             <Tab value="blocked" label="Blocked" />
@@ -497,6 +609,9 @@ export function ProfileDialog({ isOpen, onClose }: { isOpen: boolean; onClose: (
             </VStack>
           )}
 
+          {/* APPEARANCE TAB */}
+          {tab === 'appearance' && <AppearanceSettings />}
+
           {/* PRIVACY SETTINGS TAB */}
           {tab === 'privacy' && (
             <VStack gap={4} width="100%" hAlign="start">
@@ -527,6 +642,26 @@ export function ProfileDialog({ isOpen, onClose }: { isOpen: boolean; onClose: (
                 isDisabled={privacyBusy}
                 onChange={(v) => void handlePrivacyChange({ autoBlurImages: v })}
               />
+              <Divider />
+              <HStack gap={3} align="center" justify="between" width="100%">
+                <VStack gap={0} hAlign="start" style={{ flex: 1, minWidth: 0 }}>
+                  <Text size="sm">Hidden chats</Text>
+                  <Text type="supporting" size="sm">
+                    {state.hiddenChats.length > 0
+                      ? `${state.hiddenChats.length} hidden. You can also type #hidden in the chat search.`
+                      : 'View chats you hid. You can also type #hidden in the chat search.'}
+                  </Text>
+                </VStack>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  label="Open hidden chats"
+                  onClick={() => {
+                    onClose();
+                    window.dispatchEvent(new Event(OPEN_HIDDEN_CHATS_EVENT));
+                  }}
+                />
+              </HStack>
             </VStack>
           )}
 

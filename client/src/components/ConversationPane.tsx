@@ -65,6 +65,7 @@ export function ConversationTranscript({ latest, composer, themeStyle, children 
         </ChatMessageList>
       </VStack>
       <VStack
+        className="cc-composer-dock"
         paddingInline={3}
         gap={0}
         style={{

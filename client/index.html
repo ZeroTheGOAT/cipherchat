@@ -9,6 +9,24 @@
     <meta name="description" content="CypherChat — private, end-to-end encrypted messaging, media, groups, and calls" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>CypherChat</title>
+    <script>
+      // Apply the saved app color theme + light/dark mode before first paint.
+      (function () {
+        try {
+          var raw = localStorage.getItem('cc_app_theme_v1');
+          if (!raw) return;
+          var s = JSON.parse(raw) || {};
+          var root = document.documentElement;
+          if (typeof s.preset === 'string') root.setAttribute('data-app-theme', s.preset);
+          if (s.mode === 'light' || s.mode === 'dark') root.setAttribute('data-theme', s.mode);
+          if (s.preset === 'custom' && s.vars && typeof s.vars === 'object') {
+            for (var k in s.vars) {
+              if (k.indexOf('--') === 0 && typeof s.vars[k] === 'string') root.style.setProperty(k, s.vars[k]);
+            }
+          }
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

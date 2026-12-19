@@ -1,6 +1,13 @@
 :root {
   color-scheme: light dark;
 }
+/* Explicit Light / Dark choice from Settings -> Appearance (beats the system preference) */
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+:root[data-theme='dark'] {
+  color-scheme: dark;
+}
 
 html,
 body,
@@ -438,9 +445,14 @@ input[type="datetime-local"] {
    warm charcoal-obsidian (dark) carried through the whole app. These are
    unlayered rules, so they win over the layered neutral theme tokens.
    The homepage (.auth-page) defines its own local tokens and is unaffected.
+
+   Users can pick another app theme in Settings -> Appearance. Each preset
+   overrides the tokens below via :root[data-app-theme='...']; a custom accent
+   sets them inline on <html> (see lib/appTheme.ts).
    ========================================================================== */
 :root {
   --color-background-body: light-dark(#fff4f0, #121016);
+  --cc-sidebar-bg: light-dark(#f9e9f0, #1b1422);
   --color-background-muted: light-dark(#fbeee9, #1a1620);
   --color-background-surface: light-dark(#ffffff, #1a1620);
   --color-background-card: light-dark(#ffffff, #1a1620);
@@ -466,71 +478,362 @@ input[type="datetime-local"] {
   --brand-gradient-button: linear-gradient(95deg, #7c3aed 0%, #a83d74 55%, #c2542a 100%);
   --bubble-out-bg: light-dark(#6d28d9, #3b2566);
   --bubble-out-ink: #ffffff;
+
+  --cc-tab-active: light-dark(#7c3aed, #d8b4fe);
+  --cc-tab-indicator: light-dark(#7c3aed, #c084fc);
+  --cc-selected-bg: light-dark(#f1e6fb, #2a2038);
+  --cc-selected-bar: light-dark(#7c3aed, #c084fc);
+  --cc-badge-bg: light-dark(#7c3aed, #8b5cf6);
+  --cc-logo: light-dark(#7c3aed, #c4b5fd);
+  --cc-focus: light-dark(#8b3fcf, #c4b5fd);
+  --cc-fab-shadow: 0 6px 16px rgba(124, 58, 237, 0.32);
+}
+
+/* ---------- Ocean Teal (PDF cover vibe) ---------- */
+:root[data-app-theme='ocean'] {
+  --color-background-body: light-dark(#f2f8f9, #0c1518);
+  --cc-sidebar-bg: light-dark(#e1f0f2, #102025);
+  --color-background-muted: light-dark(#e8f3f4, #122025);
+  --color-background-surface: light-dark(#ffffff, #122025);
+  --color-background-card: light-dark(#ffffff, #122025);
+  --color-background-popover: light-dark(#ffffff, #16272c);
+  --color-background-gray: light-dark(#d9eaec, #1f343a);
+  --color-border: light-dark(#d2e4e6, #20363c);
+  --color-border-emphasized: light-dark(#b9d4d7, #33535b);
+  --color-border-gray: light-dark(#d2e4e6, #20363c);
+  --color-neutral: light-dark(#e6f2f3, #1a2d33);
+  --color-text-primary: light-dark(#0d1a1c, #f2fafa);
+  --color-text-secondary: light-dark(#4b5f63, #a6bcc0);
+  --color-icon-primary: light-dark(#0d1a1c, #f2fafa);
+  --color-icon-secondary: light-dark(#506468, #a6bcc0);
+  --color-accent: light-dark(#0f766e, #0d9488);
+  --color-accent-muted: light-dark(#cdecea, #153f3d);
+  --color-text-accent: light-dark(#0f766e, #5eead4);
+  --color-icon-accent: light-dark(#0f766e, #5eead4);
+  --brand-gradient: linear-gradient(135deg, #0f766e 0%, #0e7490 55%, #0284c7 100%);
+  --brand-gradient-button: linear-gradient(95deg, #0f766e 0%, #0e7490 55%, #0369a1 100%);
+  --bubble-out-bg: light-dark(#0f6b64, #134e4a);
+  --cc-tab-active: light-dark(#0f766e, #5eead4);
+  --cc-tab-indicator: light-dark(#0f766e, #2dd4bf);
+  --cc-selected-bg: light-dark(#d3ecec, #15343a);
+  --cc-selected-bar: light-dark(#0f766e, #2dd4bf);
+  --cc-badge-bg: light-dark(#0f766e, #0f766e);
+  --cc-logo: light-dark(#0f766e, #5eead4);
+  --cc-focus: light-dark(#0f766e, #5eead4);
+  --cc-fab-shadow: 0 6px 16px rgba(15, 118, 110, 0.32);
+}
+
+/* ---------- Forest Emerald ---------- */
+:root[data-app-theme='forest'] {
+  --color-background-body: light-dark(#f8f6ef, #111513);
+  --cc-sidebar-bg: light-dark(#e9efe3, #17201b);
+  --color-background-muted: light-dark(#f0eee5, #171d19);
+  --color-background-surface: light-dark(#ffffff, #171d19);
+  --color-background-card: light-dark(#ffffff, #171d19);
+  --color-background-popover: light-dark(#ffffff, #1c2420);
+  --color-background-gray: light-dark(#e4e6da, #27322b);
+  --color-border: light-dark(#dfe1d4, #28332c);
+  --color-border-emphasized: light-dark(#c9cdbc, #3d4d43);
+  --color-border-gray: light-dark(#dfe1d4, #28332c);
+  --color-neutral: light-dark(#eeeee4, #212b25);
+  --color-text-primary: light-dark(#141613, #f4f7f2);
+  --color-text-secondary: light-dark(#565b52, #adb8ae);
+  --color-icon-primary: light-dark(#141613, #f4f7f2);
+  --color-icon-secondary: light-dark(#5b6057, #adb8ae);
+  --color-accent: light-dark(#1f6b45, #2f855a);
+  --color-accent-muted: light-dark(#d6eadb, #1d3d2b);
+  --color-text-accent: light-dark(#1b5e3b, #86d7a8);
+  --color-icon-accent: light-dark(#1b5e3b, #86d7a8);
+  --brand-gradient: linear-gradient(135deg, #1f6b45 0%, #2f7d4f 55%, #4d7c3a 100%);
+  --brand-gradient-button: linear-gradient(95deg, #1b5e3b 0%, #1f6b45 55%, #2f6b3a 100%);
+  --bubble-out-bg: light-dark(#1d5f3e, #1c4530);
+  --cc-tab-active: light-dark(#1b5e3b, #86d7a8);
+  --cc-tab-indicator: light-dark(#1f6b45, #5fbf88);
+  --cc-selected-bg: light-dark(#dcead8, #1f3328);
+  --cc-selected-bar: light-dark(#1f6b45, #5fbf88);
+  --cc-badge-bg: light-dark(#1f6b45, #2f855a);
+  --cc-logo: light-dark(#1f6b45, #86d7a8);
+  --cc-focus: light-dark(#1f6b45, #86d7a8);
+  --cc-fab-shadow: 0 6px 16px rgba(31, 107, 69, 0.32);
+}
+
+/* ---------- Midnight Blue ---------- */
+:root[data-app-theme='midnight'] {
+  --color-background-body: light-dark(#f6f8fc, #0d1220);
+  --cc-sidebar-bg: light-dark(#e8edf8, #121a2e);
+  --color-background-muted: light-dark(#eef1f8, #131a2b);
+  --color-background-surface: light-dark(#ffffff, #131a2b);
+  --color-background-card: light-dark(#ffffff, #131a2b);
+  --color-background-popover: light-dark(#ffffff, #182137);
+  --color-background-gray: light-dark(#e1e6f2, #22304d);
+  --color-border: light-dark(#dbe1ee, #23304b);
+  --color-border-emphasized: light-dark(#c3cce0, #38496c);
+  --color-border-gray: light-dark(#dbe1ee, #23304b);
+  --color-neutral: light-dark(#eceff7, #1c2740);
+  --color-text-primary: light-dark(#0f1422, #f3f6fc);
+  --color-text-secondary: light-dark(#525a6e, #a9b3c9);
+  --color-icon-primary: light-dark(#0f1422, #f3f6fc);
+  --color-icon-secondary: light-dark(#576075, #a9b3c9);
+  --color-accent: light-dark(#1d4ed8, #2563eb);
+  --color-accent-muted: light-dark(#dbe5fb, #1e3266);
+  --color-text-accent: light-dark(#1d4ed8, #93b4fd);
+  --color-icon-accent: light-dark(#1d4ed8, #93b4fd);
+  --brand-gradient: linear-gradient(135deg, #1e3a8a 0%, #1d4ed8 55%, #3b82f6 100%);
+  --brand-gradient-button: linear-gradient(95deg, #1e3a8a 0%, #1d4ed8 60%, #2563eb 100%);
+  --bubble-out-bg: light-dark(#1d4ed8, #1e3a8a);
+  --cc-tab-active: light-dark(#1d4ed8, #93b4fd);
+  --cc-tab-indicator: light-dark(#1d4ed8, #60a5fa);
+  --cc-selected-bg: light-dark(#dde6fa, #1b2a4d);
+  --cc-selected-bar: light-dark(#1d4ed8, #60a5fa);
+  --cc-badge-bg: light-dark(#1d4ed8, #2563eb);
+  --cc-logo: light-dark(#1d4ed8, #93b4fd);
+  --cc-focus: light-dark(#1d4ed8, #93b4fd);
+  --cc-fab-shadow: 0 6px 16px rgba(29, 78, 216, 0.32);
+}
+
+/* ---------- Warm Amber ---------- */
+:root[data-app-theme='amber'] {
+  --color-background-body: light-dark(#fbf7ef, #16120e);
+  --cc-sidebar-bg: light-dark(#f5ead8, #211a14);
+  --color-background-muted: light-dark(#f6efe3, #1d1813);
+  --color-background-surface: light-dark(#ffffff, #1d1813);
+  --color-background-card: light-dark(#ffffff, #1d1813);
+  --color-background-popover: light-dark(#ffffff, #241e17);
+  --color-background-gray: light-dark(#efe3d0, #332a20);
+  --color-border: light-dark(#eadcc7, #342b21);
+  --color-border-emphasized: light-dark(#dcc8ab, #4d3f30);
+  --color-border-gray: light-dark(#eadcc7, #342b21);
+  --color-neutral: light-dark(#f5ecdd, #2b231b);
+  --color-text-primary: light-dark(#1a1510, #faf5ee);
+  --color-text-secondary: light-dark(#5f554a, #bcae9f);
+  --color-icon-primary: light-dark(#1a1510, #faf5ee);
+  --color-icon-secondary: light-dark(#645a4e, #bcae9f);
+  --color-accent: light-dark(#b45309, #c2610c);
+  --color-accent-muted: light-dark(#fbe6c8, #4a3016);
+  --color-text-accent: light-dark(#9a4508, #fbbf77);
+  --color-icon-accent: light-dark(#9a4508, #fbbf77);
+  --brand-gradient: linear-gradient(135deg, #b45309 0%, #c2410c 55%, #9a3412 100%);
+  --brand-gradient-button: linear-gradient(95deg, #b45309 0%, #c2410c 55%, #9a3412 100%);
+  --bubble-out-bg: light-dark(#a34a08, #6b3410);
+  --cc-tab-active: light-dark(#9a4508, #fbbf77);
+  --cc-tab-indicator: light-dark(#b45309, #f59e0b);
+  --cc-selected-bg: light-dark(#f6e4c8, #3a2a1a);
+  --cc-selected-bar: light-dark(#b45309, #f59e0b);
+  --cc-badge-bg: light-dark(#b45309, #b45309);
+  --cc-logo: light-dark(#b45309, #fbbf77);
+  --cc-focus: light-dark(#b45309, #fbbf77);
+  --cc-fab-shadow: 0 6px 16px rgba(180, 83, 9, 0.32);
+}
+
+/* ---------- Classic Neutral ---------- */
+:root[data-app-theme='neutral'] {
+  --color-background-body: light-dark(#f4f4f5, #141416);
+  --cc-sidebar-bg: light-dark(#eaeaec, #1b1b1e);
+  --color-background-muted: light-dark(#eeeef0, #1b1b1e);
+  --color-background-surface: light-dark(#ffffff, #1b1b1e);
+  --color-background-card: light-dark(#ffffff, #1b1b1e);
+  --color-background-popover: light-dark(#ffffff, #212125);
+  --color-background-gray: light-dark(#e4e4e7, #2e2e33);
+  --color-border: light-dark(#e0e0e3, #2c2c31);
+  --color-border-emphasized: light-dark(#c9c9ce, #44444b);
+  --color-border-gray: light-dark(#e0e0e3, #2c2c31);
+  --color-neutral: light-dark(#ececee, #26262a);
+  --color-text-primary: light-dark(#111113, #f5f5f6);
+  --color-text-secondary: light-dark(#55555c, #adadb5);
+  --color-icon-primary: light-dark(#111113, #f5f5f6);
+  --color-icon-secondary: light-dark(#5a5a61, #adadb5);
+  --color-accent: light-dark(#27272a, #52525b);
+  --color-accent-muted: light-dark(#e4e4e7, #3a3a40);
+  --color-text-accent: light-dark(#27272a, #e4e4e7);
+  --color-icon-accent: light-dark(#27272a, #e4e4e7);
+  --brand-gradient: linear-gradient(135deg, #27272a 0%, #3f3f46 55%, #52525b 100%);
+  --brand-gradient-button: linear-gradient(95deg, #27272a 0%, #3f3f46 55%, #52525b 100%);
+  --bubble-out-bg: light-dark(#27272a, #3f3f46);
+  --cc-tab-active: light-dark(#18181b, #f4f4f5);
+  --cc-tab-indicator: light-dark(#27272a, #d4d4d8);
+  --cc-selected-bg: light-dark(#dedeE2, #2c2c31);
+  --cc-selected-bar: light-dark(#27272a, #d4d4d8);
+  --cc-badge-bg: light-dark(#27272a, #52525b);
+  --cc-logo: light-dark(#27272a, #e4e4e7);
+  --cc-focus: light-dark(#3f3f46, #d4d4d8);
+  --cc-fab-shadow: 0 6px 16px rgba(0, 0, 0, 0.24);
 }
 
 html,
 body,
 #root {
-  background-color: light-dark(#fff4f0, #121016);
-  color: light-dark(#111114, #faf7f5);
+  background-color: var(--color-background-body);
+  color: var(--color-text-primary);
 }
 
-/* Focus rings pick up the violet accent */
+/* Left inbox sidebar picks up the chosen app theme's tint */
+.cc-inbox-sidebar {
+  background-color: var(--cc-sidebar-bg);
+}
+
+/* Focus rings pick up the theme accent */
 :focus-visible {
-  outline-color: light-dark(#8b3fcf, #c4b5fd);
+  outline-color: var(--cc-focus);
 }
 
-/* Outgoing bubbles: rich violet with crisp white text; incoming stay clean */
+/* Outgoing bubbles: rich theme color with crisp white text; incoming stay clean */
 .astryx-chat-message-bubble[data-sender='user'][data-variant='filled'] {
   background-color: var(--bubble-out-bg);
   color: var(--bubble-out-ink);
 }
 .astryx-chat-message-bubble[data-sender='assistant'][data-variant='filled'] {
-  background-color: light-dark(#ffffff, #1f1a27);
-  color: light-dark(#111114, #faf7f5);
-  box-shadow: inset 0 0 0 1px light-dark(#efe2dd, #2d2736);
+  background-color: var(--color-background-surface);
+  color: var(--color-text-primary);
+  box-shadow: inset 0 0 0 1px var(--color-border);
 }
 .astryx-chat-message-bubble[data-sender='user'] a {
   color: #ffffff;
 }
 
-/* Unread badges: violet */
+/* Unread badges */
 .cc-unread-badge {
-  background: light-dark(#7c3aed, #8b5cf6) !important;
+  background: var(--cc-badge-bg) !important;
   color: #ffffff !important;
 }
 
-/* Floating New chat button + Send button: signature gradient */
+/* Floating New chat button + Send button: theme gradient */
 .cc-fab,
 .astryx-button[data-variant='primary'][aria-label^='Send'] {
-  background-color: #7c3aed !important;
+  background-color: var(--color-accent) !important;
   background-image: var(--brand-gradient-button) !important;
   color: #ffffff !important;
   border-color: transparent !important;
 }
 .cc-fab {
-  box-shadow: 0 6px 16px rgba(124, 58, 237, 0.32) !important;
+  box-shadow: var(--cc-fab-shadow) !important;
 }
 .cc-fab:hover,
 .astryx-button[data-variant='primary'][aria-label^='Send']:hover {
   filter: brightness(1.07);
 }
 
-/* Inbox header logo mark: homepage brand accent */
+/* Inbox header logo mark */
 .cc-brand-logo {
-  color: light-dark(#7c3aed, #c4b5fd);
+  color: var(--cc-logo);
 }
 
-/* Active inbox / settings tabs: violet indicator and label */
+/* Active inbox / settings tabs */
 .astryx-tab[aria-selected='true'] {
-  color: light-dark(#7c3aed, #d8b4fe);
+  color: var(--cc-tab-active);
 }
 .astryx-tab-indicator {
-  background-color: light-dark(#7c3aed, #c084fc) !important;
+  background-color: var(--cc-tab-indicator) !important;
 }
 
-/* Active chat row: soft violet tint with a violet leading bar */
+/* Active chat row: soft theme tint with a leading bar */
 .astryx-item[data-selected='selected'] {
-  background-color: light-dark(#f1e6fb, #2a2038) !important;
-  box-shadow: inset 3px 0 0 light-dark(#7c3aed, #c084fc);
+  background-color: var(--cc-selected-bg) !important;
+  box-shadow: inset 3px 0 0 var(--cc-selected-bar);
+}
+
+/* ==========================================================================
+   Curved composer: a floating rounded pill anchored to the bottom of the chat.
+   ========================================================================== */
+.cc-composer-dock {
+  padding: 4px 12px max(10px, calc(env(safe-area-inset-bottom) + 6px)) !important;
+}
+.cc-composer {
+  border: 1px solid var(--color-border) !important;
+  border-radius: 26px !important;
+  background-color: var(--color-background-surface) !important;
+  box-shadow: 0 2px 10px light-dark(rgba(40, 20, 30, 0.08), rgba(0, 0, 0, 0.35)) !important;
+  padding: 6px 8px !important;
+}
+.cc-composer .astryx-chat-composer-input,
+.cc-composer textarea {
+  border-radius: 18px;
+}
+@media (min-width: 769px) {
+  .cc-composer-dock {
+    padding: 6px 16px 14px !important;
+  }
+  .cc-composer {
+    border-radius: 28px !important;
+    padding: 7px 10px !important;
+  }
+}
+
+/* Appearance settings */
+.cc-theme-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  width: 100%;
+}
+@media (max-width: 420px) {
+  .cc-theme-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.cc-theme-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 14px;
+  border: 1px solid var(--color-border);
+  background: var(--color-background-surface);
+  color: var(--color-text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.cc-theme-option[aria-checked='true'] {
+  border-color: var(--cc-selected-bar);
+  box-shadow: inset 0 0 0 1px var(--cc-selected-bar);
+  background: var(--cc-selected-bg);
+}
+.cc-theme-dots {
+  display: inline-flex;
+  flex-shrink: 0;
+}
+.cc-theme-dots span {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2px solid var(--color-background-surface);
+  margin-left: -5px;
+}
+.cc-theme-dots span:first-child {
+  margin-left: 0;
+}
+.cc-mode-group {
+  display: inline-flex;
+  padding: 3px;
+  gap: 2px;
+  border-radius: 999px;
+  border: 1px solid var(--color-border);
+  background: var(--color-background-muted);
+}
+.cc-mode-group button {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-size: 0.86rem;
+  font-weight: 560;
+  padding: 6px 14px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+.cc-mode-group button[aria-checked='true'] {
+  background: var(--color-background-surface);
+  color: var(--color-text-primary);
+  box-shadow: 0 1px 3px light-dark(rgba(0, 0, 0, 0.12), rgba(0, 0, 0, 0.4));
+}
+.cc-color-input {
+  width: 44px;
+  height: 36px;
+  padding: 2px;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--color-background-surface);
+  cursor: pointer;
 }
